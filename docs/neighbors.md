@@ -38,13 +38,15 @@ Decided by Vivek:
 - each neighbor's load follows the same TGW weather as New York's (2026-12-07);
 - load and fleet go on the existing external buses, placed so that flows split across each neighbor's ties as they did
   historically (2026-12-11);
-- the links in `hvdc_config.csv` are built, from their external buses (2026-12-11);
+- the links in `hvdc_config.csv` are built between their external buses and New York's (2026-12-11);
 - neighbor load is scaled by New York's monthly load growth (2026-12-11; see Inputs).
 
 Proposed here, not yet decided:
 - the lines inside each neighbor stay unrated;
-- tie limits are the ratings of the border branches and the links, so `"nodes"` doesn't use GenX's hourly caps;
-- each neighbor keeps a corridor interface over its AC border branches; whether the links join it is open.
+- tie limits are the ratings of the border branches and the links, so the ties to ISO-NE, PJM and IESO do not use
+  GenX's hourly caps (for HQ, see decision 8);
+- each neighbor keeps a corridor interface over its AC border branches, with a limit below the sum of their ratings;
+  whether the links join it is open.
 
 ## Files sienna_ny would read
 
@@ -66,41 +68,43 @@ ny-load-model would write in the same folder as the series.
 
 In `src/FULL_SIMULATION.jl` unless noted:
 - Sources: with `"nodes"`, build only the HQ rows of `external_interconnects.csv`. Corridors: build each neighbor's
-  corridor over the same border branches, with limits from a new column or from the sum of the border branch ratings.
+  corridor over the same border branches, with limits from a new column. A limit equal to the sum of the branch
+  ratings would never bind, because each branch is held to its own rating.
 - Links: build the links in `hvdc_config.csv` (the commented loop after `# HVDC`, `_build_hvdc` in
   `src/parsing_utils.jl`, and the commented HVDC device model near the end). `_build_hvdc` takes one symmetric
-  rating, so import-only links need a change to it.
+  rating, so asymmetric limits, such as import-only links (decision 7), need a change to it.
 - Neighbor load: a `StandardLoad` per row of `loads.csv`, with the region's series times its share times the monthly
   factors.
 - Neighbor generators: thermal units as `ThermalStandard` under the run's `thermal_formulation`; wind and solar as
   `RenewableDispatch` with their capacity factor series; hydro and storage as for New York's.
-- Reserves: `add_reserves` sizes Reg_Up from every `StandardLoad` and Flex_Up from every `RenewableGen`, and lets any
-  unit outside New York supply both. The requirements and the units that supply them must be limited to New York's
-  zones, or the neighbors' load, wind and solar raise New York's requirements and their units meet them.
+- Reserves: `add_reserves` sizes Reg_Up from every `StandardLoad` and Flex_Up from every `RenewableGen`. Every unit
+  other than loads and Sources can supply them (renewables excepted for Flex_Up), wherever it is. The requirements and
+  the units that supply them must be limited to New York's zones, or the neighbors' load, wind and solar raise New
+  York's requirements and their units meet them.
 - Fuel prices: `_fuel_price_column` (`src/parsing_utils.jl`) prices natural gas in any zone it does not list at NG_A2E,
   oil at the upstate columns and coal at coal_NY. Neighbor units need their regions' prices from the neighbor price
   file.
 - Shedding: with `zonal_shedding`, a shedding unit at every load bus, external ones included. Their output is
   reported separately from New York's (`unserved_by_zone.csv` gains ISONE, PJM and IESO columns, and the summary
-  separates them), and their penalty may differ (open).
+  separates them), and their penalty may differ (decision 2).
 - Outputs (`src/post_process.jl`): `ties.csv` reports flows on the border branches and links per neighbor; a new
   `neighbors.csv` gives each region's hourly load, generation by technology, net export to New York, and price (the
   load-weighted mean of its buses' prices, computed as `scripts/nodal_prices.py` does from the duals that
   `price_duals` records).
 - Scripts: `scripts/nodal_prices.py` and `preprocessing/grid.py`, which read `external_interconnects.csv`, must handle
-  a file with only the HQ rows. `scripts/pockets.py` reads `unserved_by_zone.csv`, which gains the neighbors'
-  columns.
+  a file with only the HQ rows. `scripts/pockets.py` counts an hour as a shedding hour when any column of
+  `unserved_by_zone.csv` is positive, so it must leave out the neighbors' new columns.
 
 ## Inputs and where they come from
 
 - Load: ny-load-model's planned neural networks for the neighbors (one each for NENG_Rest, IESO and PJM; Vivek,
   2026-12-10), run on TGW's population-weighted temperatures, at the level of the last training year (2019). Each
   month *m* is then scaled by f_m = L̄_run,m / L̄_base,m (Vivek, 2026-12-11). Here L̄_run,m is New York's mean load in
-  month *m* as the run scales it (baseline times `load_scaling.base`, plus the ResStock and ComStock components at
-  their levels, and EV if decision 4 includes it), L̄_base,m is New York's mean baseline load in month *m*, and both
-  means are over the years of the run's TGW experiment. Factors are interpolated linearly between mid-months.
-  sienna_ny computes them at setup, because the load levels change from run to run when they are searched for the
-  levels at which a portfolio just meets the reliability standard (Vivek, 2026-12-09).
+  month *m* as the run scales it (the baseline times `load_scaling.base`, plus the ResStock and ComStock components
+  times `load_scaling.res` and `load_scaling.com`, and EV if decision 4 includes it), L̄_base,m is New York's mean
+  baseline load in month *m*, and both means are over the years of the run's TGW experiment. Factors are interpolated
+  linearly between mid-months. sienna_ny computes them at setup, because the electrification levels change from run
+  to run: they are varied until a portfolio just meets the reliability standard (Vivek, 2026-12-09).
 - Generators: for the paper's runs, GenX's neighbor zones (NENG_Rest, PJM_East, PJM_Rest, IESO), aggregated by
   technology, written by a new genx-downscale module. It needs GenX's `Generators_data` and `Fuels_data` for those
   zones, which ny-energy-transition's `workflow/get_genx.sh` does not copy (it copies `results/`, `settings/`,
@@ -115,15 +119,17 @@ In the historical climate (TGW's historical run, 2002-2019, the years ny-load-mo
 - flows on each interface against NYISO's published interface flows, by hour and as monthly means;
 - flows and prices against GenX's for the same portfolio.
 
-The first two compare with the system as it was, so they need fleets and fuel prices for those years, while sienna_ny
-runs every year with `fuelPriceWeekly_2023.csv`. Which fleets and prices each comparison uses is open (decision 6).
+The first two compare with the system as it was, so they need fleets and fuel prices for those years, while a run
+uses one `fuel_price_file` for every weather year (`fuelPriceWeekly_2023.csv` in `test_run` and in
+ny-energy-transition's runs). Which fleets and prices each comparison uses is open (decision 6).
 
 ## Open decisions
 
 1. PJM as one region or two (GenX's PJM_East and PJM_Rest). PJM's buses meet different ties (124 and 125 in New
    Jersey: the Ramapo tie to zone G and the links to J and K; 132, 134 and 138 in Pennsylvania: the two ties to C).
    With unrated lines between them, two regions behave as one unless GenX's PJM_East to PJM_Rest transfer limit is
-   added between them.
+   added between them. The load model has one PJM network (Vivek, 2026-12-10), so two regions would also need a
+   split of PJM's load between them.
 2. The shedding penalty at external buses, and whether neighbor shedding is allowed at all.
 3. Whether to include neighbor storage and pumped storage (GenX has both).
 4. Whether EV load enters the monthly factors. ny-load-model has no EV component (a run keeps its own `load_ev`
@@ -133,7 +139,8 @@ runs every year with `fuelPriceWeekly_2023.csv`. Which fleets and prices each co
 6. The fleets and fuel prices for each validation comparison.
 7. The links' ratings. `hvdc_config.csv` rates VFT at ±660 MW and NPX1385CSC at ±530 MW. NYISO's Technical Bulletin
    223 (https://www.nyiso.com/documents/20142/2931465/TB-223.pdf) gives VFT's transfer capability as 315 MW and the
-   Cross-Sound Cable's as 330 MW, and lists Neptune and HTP as import-only.
+   Cross-Sound Cable's as 330 MW (NPX1385CSC's name suggests it also includes the 1385 Northport–Norwalk cable), and
+   says Neptune and HTP presently carry only imports to New York.
 8. Whether the corridor interfaces include the links, and whether the HQ Sources still follow `tie_limits: "hourly"`
    under `"nodes"`.
 
@@ -141,7 +148,7 @@ runs every year with `fuelPriceWeekly_2023.csv`. Which fleets and prices each co
 
 1. The `neighbors` key with `"sources"` only, and the outputs reorganized so ties are reported per border branch (the
    results must not change).
-2. Neighbor load and generators with a fixed test fleet, and the links built from their external buses, checked for
-   each region's balance and for reserves.
+2. Neighbor load and generators with a fixed test fleet, and the links built between their external buses and New
+   York's, checked for each region's balance and for reserves.
 3. The inputs from ny-load-model, the capacity-factor package and genx-downscale, built by ny-energy-transition.
 4. Validation in the historical climate.
