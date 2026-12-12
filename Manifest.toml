@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "a39b8224b49a3a091f8a593a82de43c0bcce38ed"
+project_hash = "f8366af678f4f130090d962afee91b17e03d2e77"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "5970c86505ae9c07bf5bc521ef2bbbb3849e8b7b"
@@ -1343,12 +1343,6 @@ deps = ["Artifacts", "JLLWrappers", "Libdl"]
 git-tree-sha1 = "446b23e73536f84e8037f5dce465e92275f6a308"
 uuid = "3161d3a3-bdf6-5164-811a-617609db77b4"
 version = "1.5.7+1"
-
-[[deps.acorn_psy]]
-deps = ["CSV", "DataFrames", "Dates", "Gurobi", "HiGHS", "HydroPowerSimulations", "InfrastructureSystems", "JSON", "JuMP", "Logging", "PowerNetworkMatrices", "PowerSimulations", "PowerSystems", "StorageSystemsSimulations", "TimeSeries"]
-path = "."
-uuid = "a1b2c3d4-5678-9012-abcd-ef0123456789"
-version = "0.1.0"
 
 [[deps.aws_c_auth_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "aws_c_cal_jll", "aws_c_http_jll", "aws_c_sdkutils_jll"]
