@@ -6,7 +6,12 @@ e.g. scenario_years="historical_1980_2019", with root the directory that holds t
 
 Variables read: T2 (K), U10 and V10 (m/s; grid-relative, but only the speed is used), SWDOWN (W/m2), on the WRF
 mass grid (XLAT, XLONG). Times come from the WRF `Times` character variable, or from `XTIME`/`Time` if decoded.
+
+The weekly files run from 01:00 on their start date to 00:00 on the next file's, so 00:00 on 1 January is in the last
+file named for the year before. Each experiment's first file starts at 01:00 on 1 January of its first year (1980,
+2020, 2060); for that year, 00:00 on 1 January takes the values of 01:00.
 """
+import warnings
 from glob import glob
 from pathlib import Path
 
@@ -29,11 +34,21 @@ class TGW:
         self._shape = None
 
     def files(self, year=None):
-        stem = f"tgw_wrf_{self.scenario}_hourly_{'' if year is None else year}*.nc"
-        files = sorted(glob(str(self.root / self.scenario_years / "hourly" / stem)))
+        files = self._named(year)
         if not files:
-            raise FileNotFoundError(self.root / self.scenario_years / "hourly" / stem)
+            raise FileNotFoundError(self.root / self.scenario_years / "hourly" / self._stem(year))
         return files
+
+    def year_files(self, year):
+        """The files that hold hours of `year`: the last file named for the year before (it ends at 00:00 on 1
+        January), if there is one, and those named for the year."""
+        return self._named(year - 1)[-1:] + self.files(year)
+
+    def _stem(self, year):
+        return f"tgw_wrf_{self.scenario}_hourly_{'' if year is None else year}*.nc"
+
+    def _named(self, year):
+        return sorted(glob(str(self.root / self.scenario_years / "hourly" / self._stem(year))))
 
     def grid(self):
         with xr.open_dataset(self.files()[0]) as ds:
@@ -48,7 +63,7 @@ class TGW:
             self.grid()
         iy, ix = np.unravel_index(np.asarray(cells), self._shape)
         parts, times = {v: [] for v in VARS}, []
-        for f in self.files(year):
+        for f in self.year_files(year):
             with xr.open_dataset(f, decode_times=False) as ds:
                 tdim, ydim, xdim = ds["T2"].dims
                 sel = {ydim: xr.DataArray(iy, dims="cell"), xdim: xr.DataArray(ix, dims="cell")}
@@ -62,7 +77,14 @@ class TGW:
         data = {v: np.concatenate(parts[v])[order][keep] for v in VARS}
         time = time[keep]
         inyear = time.year == year
-        time, t2, u, v, sw = standard_hours(time[inyear], *(data[k][inyear] for k in VARS))
+        time, data = time[inyear], {k: data[k][inyear] for k in VARS}
+        start = pd.Timestamp(year, 1, 1)
+        if len(time) and time[0] == start + pd.Timedelta(hours=1):
+            warnings.warn(f"TGW {self.scenario_years}: no file holds {start}, the experiment's first hour; "
+                          f"it takes the values of {time[0]}")
+            time = time.insert(0, start)
+            data = {k: np.concatenate([data[k][:1], data[k]]) for k in VARS}
+        time, t2, u, v, sw = standard_hours(time, *(data[k] for k in VARS))
         return WeatherSeries(time=time, t_air_c=t2 - 273.15, wind_ms=np.hypot(u, v), ghi_wm2=sw)
 
 
