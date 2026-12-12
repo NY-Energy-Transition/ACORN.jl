@@ -11,12 +11,12 @@
 #
 # Submit from the repository root on Hopper (logs/ must exist):
 #   mkdir -p logs
-#   module load gurobi/13.0.0                                # sets GRB_LICENSE_FILE, which the job inherits
 #   sbatch --array=0-1 scripts/hopper/timing.sbatch          # 0: base, 1: new
 #
 # Each task writes runs/timing_<case>/output/1983/.../results/, including timing.json (build and execute wall time,
 # total solve time) and optimizer_stats.csv (per-step solve time and MIP gap).
-# Environment: SOURCE_RUN (run whose config/ and simulation.json to start from; default test_run).
+# Environment: SOURCE_RUN (run whose config/ and simulation.json to start from; default test_run), GUROBI_MODULE
+# (default gurobi/13.0.0; the job loads it for GRB_LICENSE_FILE, which points to CAC's token server).
 # Needs Julia 1.12 (the Manifest was resolved with 1.12.6), Gurobi and jq.
 #SBATCH --job-name=sienna-timing
 #SBATCH --partition=normal
@@ -27,7 +27,11 @@
 #SBATCH --time=48:00:00
 #SBATCH --output=logs/%x_%A_%a.out
 set -euo pipefail
-: "${GRB_LICENSE_FILE:?load the Gurobi module (module load gurobi/13.0.0) before sbatch}"
+GUROBI_MODULE="${GUROBI_MODULE:-gurobi/13.0.0}"
+set +u                     # off while module runs, in case its shell code reads unset variables
+module load "$GUROBI_MODULE"
+set -u
+: "${GRB_LICENSE_FILE:?module load $GUROBI_MODULE did not set GRB_LICENSE_FILE}"
 
 CASES=(base new)
 CASE="${CASES[${SLURM_ARRAY_TASK_ID:?submit as an array job: --array=0-1}]}"
