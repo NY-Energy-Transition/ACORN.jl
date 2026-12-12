@@ -17,7 +17,7 @@
 # total solve time) and optimizer_stats.csv (per-step solve time and MIP gap).
 # Environment: SOURCE_RUN (run whose config/ and simulation.json to start from; default test_run), GUROBI_MODULE
 # (default gurobi/13.0.0; the job loads it for GRB_LICENSE_FILE, which points to CAC's token server).
-# Needs Julia 1.12 (the Manifest was resolved with 1.12.6), Gurobi and jq.
+# Needs Julia 1.12 (the Manifest was resolved with 1.12.6) and Gurobi.
 #SBATCH --job-name=sienna-timing
 #SBATCH --partition=normal
 #SBATCH --nodes=1
@@ -32,6 +32,10 @@ set +u                     # off while module runs, in case its shell code reads
 module load "$GUROBI_MODULE"
 set -u
 : "${GRB_LICENSE_FILE:?module load $GUROBI_MODULE did not set GRB_LICENSE_FILE}"
+# Hopper's gcc 9.3 module puts an old libgfortran on LD_LIBRARY_PATH, which Julia's HDF5 library cannot use
+# ("GFORTRAN_10 not found"). Julia brings its own compiler libraries and Gurobi.jl its own Gurobi library, so
+# Julia needs nothing from it; GRB_LICENSE_FILE is all it takes from the Gurobi module.
+unset LD_LIBRARY_PATH
 
 CASES=(base new)
 CASE="${CASES[${SLURM_ARRAY_TASK_ID:?submit as an array job: --array=0-1}]}"
@@ -55,14 +59,14 @@ case "$CASE" in
     new)  OPTIONS='{"transmission_ratings": "dynamic", "tie_limits": "hourly", "internal_interface_slack": false,
                     "zonal_shedding": true, "interface_penalty": 5000}' ;;
 esac
-jq --argjson o "$OPTIONS" --argjson t "$THREADS" \
-    '. + $o + {sim_years: 1983, solver: "gurobi", threads: $t}' \
-    "$PROJECT_DIR/runs/$SOURCE_RUN/simulation.json" > "$RUN_DIR/simulation.json"
+# The source run's simulation.json with the case's options, 1983, Gurobi and the thread count (later keys win).
+# Julia writes it, since the compute nodes have no jq.
+julia -e 'using JSON
+          cfg = merge(JSON.parsefile(ARGS[1]), JSON.parse(ARGS[2]),
+                      Dict("sim_years" => 1983, "solver" => "gurobi", "threads" => parse(Int, ARGS[3])))
+          open(io -> JSON.print(io, cfg, 4), ARGS[4], "w")' \
+    "$PROJECT_DIR/runs/$SOURCE_RUN/simulation.json" "$OPTIONS" "$THREADS" "$RUN_DIR/simulation.json"
 
 echo "case $CASE, $THREADS solver threads, config:"
 cat "$RUN_DIR/simulation.json"
-# Hopper's gcc 9.3 module puts an old libgfortran on LD_LIBRARY_PATH, which Julia's HDF5 library cannot use
-# ("GFORTRAN_10 not found"). Julia brings its own compiler libraries and Gurobi.jl its own Gurobi library, so
-# Julia needs nothing from it; GRB_LICENSE_FILE is all it takes from the Gurobi module.
-unset LD_LIBRARY_PATH
 julia "$PROJECT_DIR/src/FULL_SIMULATION.jl" "$RUN_DIR/simulation.json" 1983
