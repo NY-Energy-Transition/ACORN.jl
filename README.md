@@ -381,9 +381,10 @@ Pmin, and when load is below their combined output at Pmin, the problem is infea
 The option `neighbors: "nodes"` represents ISO-NE, PJM and IESO by their own load and generators on their external
 buses, from inputs that ny-energy-transition writes; Hydro-Québec stays a Source. `docs/neighbors.md` describes the
 model, its input files and the decisions behind it. A transfer between two buses of one region flows partly through
-New York, so a region's generators must be placed across its buses roughly as its load is, or the border branches
-bind and load is shed on both sides; each run prints a check of this. The option has been tested only on a small
-synthetic fleet.
+New York, so where a region's generators are at different buses from its load, the border branches can reach their
+ratings and force redispatch or load shedding in the region and in New York. Each run prints the flow on each border
+branch that the placement implies, and warns when one exceeds half the branch's rating. The option has been tested
+only on synthetic fleets, over 3 days.
 
 ## Known issues
 
