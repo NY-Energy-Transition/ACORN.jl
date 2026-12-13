@@ -104,7 +104,7 @@ These are the Python dependencies in `pyproject.toml`, with the versions locked 
 | jupyter | 1.1.1 | https://github.com/jupyter/jupyter | -- |
 | matplotlib | 3.10.8 | https://github.com/matplotlib/matplotlib | -- |
 | numpy | 2.4.4 | https://github.com/numpy/numpy | -- |
-| ny-load-model | 0.1.0 (submodule at commit ec3f752) | https://github.com/vsrikrish/ny-load-model | -- |
+| ny-load-model | 0.1.0 (submodule at commit cbd71e5) | https://github.com/vsrikrish/ny-load-model | -- |
 | pandas | 3.0.2 | https://github.com/pandas-dev/pandas | -- |
 | pyarrow | 24.0.0 | https://github.com/apache/arrow | -- |
 | scipy | 1.17.1 | https://github.com/scipy/scipy | -- |
@@ -325,7 +325,8 @@ The load model in `ny-load-model/` also writes the load configs (`config/load/`)
 level of its last training year (2019 with the commands in its README), so `load_scaling` 1.0 for `base` keeps that
 level. It writes the residential and commercial series either with the electrification level built in, with
 `load_scaling` 1.0 for `res` and `com`, or at full adoption (level 1), with the levels in `load_scaling` (see
-`ny-load-model/README.md`).
+`ny-load-model/README.md`). Its `scripts/hopper/build_tgw.sbatch` writes the series of every TGW experiment at full
+adoption.
 
 ### Outputs
 
