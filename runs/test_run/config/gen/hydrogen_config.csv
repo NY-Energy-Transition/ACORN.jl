@@ -1,3 +1,5 @@
 bus_id,name,pmax,zone,type,pmin,hydrogen_heat_rate,hydrogen_fuel_price
-80,Hydrogen_ZoneK,2566.548567,K,hydrogen,0.0,6.08,29.26
-81,Hydrogen_ZoneJ,6855.298007,J,hydrogen,0.0,6.08,29.26
+79,Hydrogen_ZoneK_79,1099.9493858571427,K,hydrogen,0.0,6.08,29.26
+80,Hydrogen_ZoneK_80,1466.5991811428569,K,hydrogen,0.0,6.08,29.26
+81,Hydrogen_ZoneJ_81,3427.6490035,J,hydrogen,0.0,6.08,29.26
+82,Hydrogen_ZoneJ_82,3427.6490035,J,hydrogen,0.0,6.08,29.26
