@@ -14,11 +14,13 @@ include(joinpath(@__DIR__, "network_options.jl"))
 include(joinpath(@__DIR__, "post_process.jl"))
 
 
-function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
+# Reserve requirements and the units that provide them count only the components for which `keep` is true (with
+# neighbors "nodes", New York's).
+function add_reserves(sys; reg_frac=0.05, spin_frac=0.10, keep=x -> true)
     PSY.set_units_base_system!(sys, UnitSystem.NATURAL_UNITS)
 
     # --- Reg_Up: 5% of gross load ---
-    loads = collect(get_components(StandardLoad, sys))
+    loads = collect(get_components(keep, StandardLoad, sys))
     ts_ts = get_time_series_timestamps(SingleTimeSeries, loads[1], "max_active_power")
     reg_ts = sum(get_time_series_values(SingleTimeSeries, l, "max_active_power") for l in loads) .* reg_frac
 
@@ -28,7 +30,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
         deployed_fraction=0.0, max_participation_factor=0.5,
         max_output_fraction=0.5, sustained_time=3600.0)
     
-    add_service!(sys, reg, get_components(x -> !(x isa StaticLoad) && !(x isa PSY.Source),
+    add_service!(sys, reg, get_components(x -> keep(x) && !(x isa StaticLoad) && !(x isa PSY.Source),
                                           StaticInjection, sys))
     #add_service!(sys, reg, get_components(x -> x isa ThermalGen, StaticInjection, sys))
 
@@ -38,7 +40,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
                          scaling_factor_multiplier=get_requirement))
 
     # --- Flex_Up: 10% of available renewable output ---
-    rens = collect(get_components(x -> get_available(x), PSY.RenewableGen, sys))
+    rens = collect(get_components(x -> keep(x) && get_available(x), PSY.RenewableGen, sys))
     if !isempty(rens)
         spin_ts = sum(get_time_series_values(SingleTimeSeries, r, "max_active_power") for r in rens) .* spin_frac
         spin = PSY.VariableReserve{ReserveUp}(
@@ -46,8 +48,8 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
             requirement=maximum(spin_ts)/100,
             deployed_fraction=0.0, max_participation_factor=0.5,
             max_output_fraction=1.0, sustained_time=3600.0)
-        add_service!(sys, spin, get_components(x -> !(x isa StaticLoad) && !(x isa RenewableGen) && !(x isa PSY.Source),
-                                               StaticInjection, sys))
+        add_service!(sys, spin, get_components(x -> keep(x) && !(x isa StaticLoad) && !(x isa RenewableGen) &&
+                                                 !(x isa PSY.Source), StaticInjection, sys))
         #add_service!(sys, spin, get_components(x -> x isa ThermalGen, StaticInjection, sys))
 
         add_time_series!(sys, spin,
