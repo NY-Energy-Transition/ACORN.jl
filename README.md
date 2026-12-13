@@ -1,16 +1,16 @@
-# sienna_ny
+# ACORN.jl
 
 **ACORN (A Climate-informed Operational Reliability Network)**
 
-sienna_ny is the Sienna implementation of ACORN, an hourly production-cost model of the New York State grid, written
-in Julia with PowerSimulations.jl 0.33.5. It is a fork of [britols/sienna_ny](https://github.com/britols/sienna_ny)
-that adds model options set in `simulation.json`, weather-dependent transmission ratings (`preprocessing/`), the output
-files listed under Outputs, scripts for batch runs (`batch/`) and for analysis (`scripts/`), and the load model as a
-git submodule (`ny-load-model/`).
+ACORN.jl is the Sienna implementation of ACORN, an hourly production-cost model of the New York State grid, written
+in Julia with PowerSimulations.jl 0.33.5. Until 2026-12-13 the repository was named sienna_ny. It is a fork of
+[britols/sienna_ny](https://github.com/britols/sienna_ny) that adds model options set in `simulation.json`,
+weather-dependent transmission ratings (`preprocessing/`), the output files listed under Outputs, scripts for batch
+runs (`batch/`) and for analysis (`scripts/`), and the load model as a git submodule (`ny-load-model/`).
 
 ## Purpose
 
-sienna_ny simulates the grid one weather year at a time. It is built on
+ACORN simulates the grid one weather year at a time. It is built on
 [nygrid2sienna](https://github.com/NatLabRockies/nygrid2sienna) and the PowerSystems.jl example [Build a System using
 .csv files](https://sienna-platform.github.io/PowerSystems.jl/v5.5.0/how_to/build_system_with_files/). For each year,
 `src/FULL_SIMULATION.jl` builds the system from a run's configuration files and the year's time series. It then solves
@@ -104,7 +104,7 @@ These are the Python dependencies in `pyproject.toml`, with the versions locked 
 | jupyter | 1.1.1 | https://github.com/jupyter/jupyter | -- |
 | matplotlib | 3.10.8 | https://github.com/matplotlib/matplotlib | -- |
 | numpy | 2.4.4 | https://github.com/numpy/numpy | -- |
-| ny-load-model | 0.1.0 (submodule at commit cbd71e5) | https://github.com/vsrikrish/ny-load-model | -- |
+| ny-load-model | 0.1.0 (submodule at commit cbd71e5) | https://github.com/NY-Energy-Transition/ny-load-model | -- |
 | pandas | 3.0.2 | https://github.com/pandas-dev/pandas | -- |
 | pyarrow | 24.0.0 | https://github.com/apache/arrow | -- |
 | scipy | 1.17.1 | https://github.com/scipy/scipy | -- |
@@ -114,10 +114,11 @@ These are the Python dependencies in `pyproject.toml`, with the versions locked 
 ### Instructions
 
 There is no release yet, so install from a clone of the repository. The load model, `ny-load-model/`
-([vsrikrish/ny-load-model](https://github.com/vsrikrish/ny-load-model)), is a git submodule: clone with
+([NY-Energy-Transition/ny-load-model](https://github.com/NY-Energy-Transition/ny-load-model)), is a git
+submodule: clone with
 
 ```
-git clone --recurse-submodules https://github.com/vsrikrish/sienna_ny.git
+git clone --recurse-submodules https://github.com/NY-Energy-Transition/ACORN.jl.git
 ```
 
 or run `git submodule update --init` in an existing clone.
@@ -382,7 +383,7 @@ and generators on their external buses.
 
 ## Contribution Guidelines
 
-To propose a change, open a pull request at https://github.com/vsrikrish/sienna_ny.
+To propose a change, open a pull request at https://github.com/NY-Energy-Transition/ACORN.jl.
 
 ## API Reference
 
