@@ -5,7 +5,7 @@
 # ghcr.io):
 #   docker build -f batch/Dockerfile --build-arg CODE_VERSION=$(git rev-parse HEAD) -t sienna_ny-batch .
 # On a cluster, convert it once (Singularity/Apptainer, no root needed):
-#   singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/vsrikrish/sienna_ny-batch:<tag>
+#   singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<tag>
 FROM julia:1.12.6-bookworm
 
 ARG CODE_VERSION=unknown
