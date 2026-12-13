@@ -5,7 +5,8 @@ Usage: uv run python scripts/compare_runs.py label=<results dir> [label=<results
 Rows: the number of steps, the objective summed over steps (each step's objective covers its whole horizon, so with a
 48 h horizon and a 24 h interval every hour is counted about twice), run time, steps not solved to optimality,
 shedding by zone, hydrogen generation by zone and its peak, gas generation, CO2, imports and exports in total, imports
-per Source that imports, and the share curtailed by type.
+per Source that imports, and the share curtailed by type. For a run with neighbors "nodes", the imports and exports
+include each region's hourly net flow into New York from neighbors.csv, and a row per region that imports.
 """
 import json
 import sys
@@ -44,6 +45,14 @@ def summary(R):
     for s, x in ties.groupby("source"):
         if x.import_mw.sum() > 0:
             r[f"{s.removeprefix('Source_')} import, GWh"] = x.import_mw.sum() / 1e3
+    if (R / "neighbors.csv").exists():        # neighbors "nodes": ties.csv lists the HQ Sources only
+        nb = pd.read_csv(R / "neighbors.csv")
+        net = nb.net_export_to_ny_mw
+        r["imports, GWh"] += net.clip(lower=0).sum() / 1e3
+        r["exports, GWh"] += (-net).clip(lower=0).sum() / 1e3
+        for g, x in nb.groupby("region"):
+            if x.net_export_to_ny_mw.clip(lower=0).sum() > 0:
+                r[f"{g} import (hourly net), GWh"] = x.net_export_to_ny_mw.clip(lower=0).sum() / 1e3
     c = pd.read_csv(R / "curtailment_summary.csv").groupby("type")[["available_mwh", "curtailed_mwh"]].sum()
     for k in c.index:
         r[f"curtailed {k}, %"] = 100 * c.curtailed_mwh[k] / c.available_mwh[k]
