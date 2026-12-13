@@ -21,6 +21,9 @@
 #                             interface_branches.csv
 #   export_price              $/MWh (0.01)          what an export earns; imports cost interconnect_prices (one price
 #                             per neighboring system)
+#   neighbors                 "sources"* | "nodes"  "nodes" builds ISO-NE, PJM and IESO as load and generators at their
+#                             external buses (src/neighbors.jl, docs/neighbors.md) and the links of hvdc_config.csv;
+#                             only Hydro-Québec stays a Source. Needs zonal_shedding
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour

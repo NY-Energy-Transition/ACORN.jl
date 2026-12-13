@@ -82,16 +82,18 @@ function _build_transformers(sys; frombus::PSY.Bus, tobus::PSY.Bus, name, r, x, 
 end
 
 
-function _build_hvdc(sys; frombus::PSY.Bus, tobus::PSY.Bus, name, r, x, b, rating)
-    device = PSY.TwoTerminalHVDCLine(
+# A lossless link from `frombus` to `tobus`; its flow, positive from `frombus` to `tobus`, lies in [pmin, pmax] MW.
+function _build_hvdc(sys; frombus::PSY.Bus, tobus::PSY.Bus, name, pmin, pmax)
+    limits = PSY.MinMax((pmin / base_power, pmax / base_power))
+    device = PSY.TwoTerminalGenericHVDCLine(
         name=name,
         available=true,
-        active_power_flow=rating / base_power,
+        active_power_flow=0.0,
         arc=PSY.Arc(from=frombus, to=tobus),
-        active_power_limits_from=PSY.MinMax((-rating / base_power, rating / base_power)),
-        active_power_limits_to=PSY.MinMax((-rating / base_power, rating / base_power)),
-        reactive_power_limits_from=PSY.MinMax((-rating / base_power, rating / base_power)),
-        reactive_power_limits_to=PSY.MinMax((-rating / base_power, rating / base_power)),
+        active_power_limits_from=limits,
+        active_power_limits_to=limits,
+        reactive_power_limits_from=PSY.MinMax((0.0, 0.0)),
+        reactive_power_limits_to=PSY.MinMax((0.0, 0.0)),
         loss=LinearCurve(0.0),
     )
     PSY.add_component!(sys, device)

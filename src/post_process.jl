@@ -80,24 +80,28 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `branches.csv`: every Line and Transformer2W with its buses, zones/areas, static rating, whether it has an hourly
   rating, and hours at its limit;
 - `branch_flows.csv`: hourly flow on every branch, positive from its from-bus to its to-bus;
-- `zone_flows.csv`: hourly net flow between each pair of zones/areas joined by a branch (NY zones and the ISONE,
-  IESO, PJM and HQ areas), positive from the first-named to the second, summed over the branches between them;
+- `zone_flows.csv`: hourly net flow between each pair of zones/areas joined by a branch or, with neighbors "nodes", a
+  link (NY zones and the ISONE, IESO and PJM areas), positive from the first-named to the second, summed over the
+  branches and links between them;
 - `ties.csv`: hourly import and export per Source with its zone and caps;
 - `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface;
-- `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), and the PTDF reference-bus
-  slack (unserved: SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
+- `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
+  "nodes", per neighbor region (ISONE, PJM, IESO), and the PTDF reference-bus slack (unserved: SystemBalanceSlackUp;
+  excess: SystemBalanceSlackDown), kept apart from the zones;
 - `unserved_by_bus.csv`: hourly MW of each Shed_<bus> unit with its bus and zone, rows with shedding only;
-- `unserved_summary.csv`: per zone and for the reference-bus slack, MWh, hours, peak MW and longest run of hours;
+- `unserved_summary.csv`: per NY zone and for the reference-bus slack, MWh, hours, peak MW and longest run of hours;
+  `unserved_summary_neighbors.csv` (neighbors "nodes" only): the same per neighbor region;
 - `co2_by_unit.csv`: generation (MWh), fuel (MMBtu) and CO2 (t) per fossil or hydrogen unit;
 - `co2_hourly_by_zone.csv`: hourly CO2 (t) per zone.
 
 Keywords: `interface_ratio`, `line_ratio` (hourly rating ratios, as attached), `tie_caps` (hourly MW import/export
 caps), `tie_static` (source, import_mw, export_mw: the caps ties.csv shows when `tie_caps` is nothing), `shed_units`
 (from add_shed_units!), `load_zones` (NY zones with load), `thermal_units` (unit, zone, fuel, heat_rate, no_load;
-MMBtu/MWh and MMBtu/h).
+MMBtu/MWh and MMBtu/h), `neighbor_regions` (with neighbors "nodes", the regions with load at external buses).
 """
 function export_network_flows(res, sys, path; interface_ratio=nothing, line_ratio=nothing, tie_caps=nothing,
-                              tie_static=nothing, shed_units=nothing, load_zones=String[], thermal_units=nothing)
+                              tie_static=nothing, shed_units=nothing, load_zones=String[], thermal_units=nothing,
+                              neighbor_regions=String[])
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     zone_of_bus = Dict(PSY.get_number(b) => PSY.get_name(PSY.get_area(b)) for b in PSY.get_components(PSY.ACBus, sys))
 
@@ -139,6 +143,24 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         col = "$(a)->$(b)"
         sign = r.from_zone == a ? 1.0 : -1.0
         zf[!, col] = (col in names(zf) ? zf[!, col] : zeros(nrow(zf))) .+ sign .* flows[!, r.branch]
+    end
+    # Links (built only with neighbors "nodes"), positive from their from-bus to their to-bus
+    link_long = _read_long(res, "FlowActivePowerVariable__TwoTerminalGenericHVDCLine")
+    if link_long !== nothing
+        link_col = Dict{String, Tuple{String, Float64}}()
+        for l in PSY.get_components(PSY.TwoTerminalGenericHVDCLine, sys)
+            arc = PSY.get_arc(l)
+            fz, tz = zone_of_bus[PSY.get_number(arc.from)], zone_of_bus[PSY.get_number(arc.to)]
+            fz == tz && continue
+            a, b = sort([fz, tz])
+            link_col[PSY.get_name(l)] = ("$(a)->$(b)", fz == a ? 1.0 : -1.0)
+        end
+        for r in eachrow(link_long)
+            (haskey(link_col, r.name) && haskey(pos, r.DateTime)) || continue
+            col, sign = link_col[r.name]
+            col in names(zf) || (zf[!, col] = zeros(nrow(zf)))
+            zf[pos[r.DateTime], col] += sign * r.value
+        end
     end
     CSV.write(joinpath(path, "zone_flows.csv"), zf[!, vcat(["DateTime"], sort(setdiff(names(zf), ["DateTime"])))])
 
@@ -191,7 +213,7 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
     # --- zonal shedding and reference-bus slack ---
     thermal = _read_long(res, "ActivePowerVariable__ThermalStandard")
     byzone = DataFrame(DateTime=times)
-    for z in sort(unique(string.(load_zones)))
+    for z in vcat(sort(unique(string.(load_zones))), sort(string.(neighbor_regions)))
         byzone[!, z] = zeros(length(times))
     end
     bybus = DataFrame(DateTime=DateTime[], unit=String[], bus=Int[], zone=String[], shed_mw=Float64[])
@@ -218,8 +240,14 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
     CSV.write(joinpath(path, "unserved_by_zone.csv"), byzone)
     sort!(bybus, [:unit, :DateTime])
     CSV.write(joinpath(path, "unserved_by_bus.csv"), bybus)
-    summary = DataFrame([_summary_row(c, byzone[!, c]) for c in names(byzone) if c != "DateTime"])
+    # New York's summary leaves out the neighbor regions (batch/job.py and batch/collect.py add up its rows)
+    summary = DataFrame([_summary_row(c, byzone[!, c]) for c in names(byzone)
+                         if c != "DateTime" && !(c in neighbor_regions)])
     CSV.write(joinpath(path, "unserved_summary.csv"), summary)
+    if !isempty(neighbor_regions)
+        CSV.write(joinpath(path, "unserved_summary_neighbors.csv"),
+                  DataFrame([_summary_row(c, byzone[!, c]) for c in sort(string.(neighbor_regions))]))
+    end
 
     # --- CO2 ---
     co2_unit = DataFrame(unit=String[], zone=String[], fuel=String[], generation_mwh=Float64[], fuel_mmbtu=Float64[],
@@ -245,11 +273,15 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
     CSV.write(joinpath(path, "co2_by_unit.csv"), sort!(co2_unit, :unit))
     CSV.write(joinpath(path, "co2_hourly_by_zone.csv"), co2_zone)
 
-    zone_cols = [c for c in names(byzone) if !(c in ("DateTime", "reference_bus_unserved_mw", "reference_bus_excess_mw"))]
+    not_zones = vcat(["DateTime", "reference_bus_unserved_mw", "reference_bus_excess_mw"], neighbor_regions)
+    zone_cols = [c for c in names(byzone) if !(c in not_zones)]
     shed_total = sum((sum(byzone[!, c]) for c in zone_cols); init=0.0)
+    neighbor_shed = isempty(neighbor_regions) ? "" : "; neighbor shedding " *
+        join(["$(c) $(round(sum(byzone[!, c]); digits=1)) MWh" for c in sort(neighbor_regions)], ", ")
     println("Network outputs in $(path): $(nrow(branches)) branches, $(ncol(zf) - 1) zone pairs; zonal shedding " *
             "$(round(shed_total; digits=1)) MWh; reference-bus unserved " *
-            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; CO2 $(round(sum(co2_unit.co2_t); digits=1)) t")
+            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; CO2 " *
+            "$(round(sum(co2_unit.co2_t); digits=1)) t" * neighbor_shed)
     return
 end
 
