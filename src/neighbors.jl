@@ -49,6 +49,12 @@ function _cf_series(series_dir, kind, year, unit_names)
     df = read_hourly_csv(path)
     absent = setdiff(string.(unit_names), names(df))
     isempty(absent) || error("$path has no columns for $(absent)")
+    for n in string.(unit_names)
+        col = df[!, n]
+        all(x -> !ismissing(x) && isfinite(x) && x >= 0, col) ||
+            error("$path, column $n: missing, non-finite or negative capacity factors")
+        maximum(col) > 1 && @warn "$path, column $n: capacity factors up to $(maximum(col)), above 1"
+    end
     return df
 end
 
@@ -185,6 +191,11 @@ function build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_map
             push!(units, (string(s.Name), string(s.region), "storage", Int(s.bus_id), Float64(s.EndCap)))
         end
     end
+
+    # A region with units but no load would be outside `regions`: its units would count as New York's (for reserves)
+    # and its border branches would not be reported as ties.
+    extra = setdiff(unique(units.region), regions)
+    isempty(extra) || error("config/neighbors has units in $(extra), which have no rows in loads.csv")
 
     for region in regions
         mean_load = sum(sum(v) for (b, v) in bus_load if bus_zone[b] == region) / length(TIMESTAMPS_2019)
