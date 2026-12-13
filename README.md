@@ -22,7 +22,8 @@ a sequence of optimization problems that minimize operating cost, each looking `
   branches to each neighbor except HQ also form an import corridor (`IF_<area>_corridor`), limited to the sum of that
   neighbor's tie limits.
 - Neighboring systems: PJM, NEISO, IESO and HQ, each a `Source` that imports and exports up to its tie limits, at the
-  prices set in `simulation.json`.
+  prices set in `simulation.json`. With the option `neighbors: "nodes"`, NEISO, PJM and IESO are instead load and
+  generators on their external buses, joined to New York by the border branches and the links in `hvdc_config.csv`.
 - Supply: fossil-fuel units (priced with weekly fuel prices), nuclear and hydrogen units (all three are ThermalStandard
   units in the model), hydro, wind, solar, storage and pumped storage, from the run's `config/gen/` tables.
 - Load: four components (baseline, residential, commercial and EV) by zone, spread over the buses.
@@ -301,6 +302,12 @@ britols/sienna_ny's. `src/network_options.jl` describes each option.
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
 - `price_duals`: `true` records balance, branch and interface duals and writes `ptdf.csv` and
   `interface_branches.csv`; `scripts/nodal_prices.py` turns them into hourly nodal and zonal prices. Default `false`.
+- `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM and IESO as load and generators on
+  their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv` series, builds the
+  links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv` as Sources.
+  Only New York's load, wind and solar set the reserve requirements, and only New York's units provide reserves. It
+  needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
+  `docs/neighbors.md` describes the inputs and outputs.
 
 ### Time series
 
@@ -343,8 +350,9 @@ Besides PowerSimulations' variable files and `optimizer_stats.csv`, each year's 
 `branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`, `unserved_by_bus.csv`,
 `unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
 `curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, and `shed_units.csv` when `zonal_shedding` is
-true. The docstrings of `export_network_flows` and `export_curtailment` in `src/post_process.jl` describe every file
-except `shed_units.csv` and `timing.json`.
+true. With `neighbors: "nodes"`, it also holds `neighbors.csv`, `neighbor_ties.csv` and `unserved_summary_neighbors.csv`
+(see `docs/neighbors.md`). The docstrings of `export_network_flows` and `export_curtailment` in `src/post_process.jl`
+describe every file except `shed_units.csv` and `timing.json`.
 
 Curtailment is available energy that the model did not use. For wind, utility-scale solar and large hydro, available
 energy is the hourly capacity factor times Pmax, and curtailment is that minus dispatch. Distributed solar and small
@@ -364,15 +372,18 @@ and the interfaces at a limit during shedding, and `scripts/pockets.py` finds th
 
 ## Neighboring systems
 
-The model does not represent the generation and load of the neighboring systems, because its inputs have no data on
-their supply and demand. Each neighbor works like a generator with no ramp or Pmin constraints. Exports are a last
-resort to absorb excess supply (overgeneration), not a way to earn revenue. The simulation needs the flexibility of
-exports: under the default `thermal_formulation`, every ThermalStandard unit (the fossil-fuel, nuclear and hydrogen
-units) runs at or above its Pmin, and when load is below their combined output at Pmin, the problem is infeasible
-without exports.
+By default (`neighbors: "sources"`), the model does not represent the generation and load of the neighboring systems.
+Each neighbor works like a generator with no ramp or Pmin constraints. Exports are a last resort to absorb excess supply
+(overgeneration), not a way to earn revenue. The simulation needs the flexibility of exports: under the default
+`thermal_formulation`, every ThermalStandard unit (the fossil-fuel, nuclear and hydrogen units) runs at or above its
+Pmin, and when load is below their combined output at Pmin, the problem is infeasible without exports.
 
-`docs/neighbors.md` proposes an option, `neighbors: "nodes"`, that represents ISO-NE, PJM and IESO by their own load
-and generators on their external buses.
+The option `neighbors: "nodes"` represents ISO-NE, PJM and IESO by their own load and generators on their external
+buses, from inputs that ny-energy-transition writes; Hydro-Québec stays a Source. `docs/neighbors.md` describes the
+model, its input files and the decisions behind it. A transfer between two buses of one region flows partly through
+New York, so a region's generators must be placed across its buses roughly as its load is, or the border branches
+bind and load is shed on both sides; each run prints a check of this. The option has been tested only on a small
+synthetic fleet.
 
 ## Known issues
 
