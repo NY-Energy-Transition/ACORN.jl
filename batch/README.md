@@ -1,6 +1,6 @@
 # Batch runs on Hopper, Spiedie and AWS
 
-A batch is a set of sienna_ny jobs. Each job is one combination of run, variant, climate scenario and weather year,
+A batch is a set of ACORN jobs. Each job is one combination of run, variant, climate scenario and weather year,
 and makes one call to `src/FULL_SIMULATION.jl`. The same container image and the same job script run on all three
 platforms; only the launcher differs.
 
@@ -9,7 +9,7 @@ platforms; only the launcher differs.
 | spec | `examples/*.toml` | runs, variants (option or series changes, solver), climates, years |
 | manifest | `manifest.py` | expands a spec into one CSV row per job; the row number is the array index |
 | job | `job.py` | stages one job's inputs to node-local scratch, runs the year, packs and stores the results |
-| pack | `pack_results.py` | PowerSimulations' tables into one NetCDF file; sienna_ny's own outputs stay CSV |
+| pack | `pack_results.py` | PowerSimulations' tables into one NetCDF file; ACORN's own outputs stay CSV |
 | status | `collect.py` | done, failed and missing jobs, the indices to resubmit, a table of summaries |
 | image | `Dockerfile`, `.github/workflows/batch-image.yml` | Julia 1.12.6 with the Manifest precompiled, plus Python |
 | SLURM | `slurm/submit.sh`, `slurm/job.sbatch`, `sites/*.env` | array jobs on Hopper or Spiedie |
@@ -34,9 +34,10 @@ on the cluster or copied there.
 Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`:
 
 - `results.nc`: every PowerSimulations table (variables, parameters, expressions) as a (time × component) array,
-  zlib-compressed and lossless. A full year of a 2040 portfolio (about 240 generating and storage units) packed 738 MB of
-  CSV into a 37 MB file that read back exactly. `PACK_FLOAT32=1` keeps about 7 significant digits and halves it again.
-- sienna_ny's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
+  zlib-compressed and lossless. A full year of a 2040 portfolio (about 240 generating and storage units) packed 738 MB
+  of CSV into a 37 MB file that read back exactly. `PACK_FLOAT32=1` keeps about 7 significant digits and halves it
+  again.
+- ACORN's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
   gzipped above 5 MB, with `optimizer_stats.csv`, `timing.json` and `status.json`: 16 MB for the same year.
 - `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings) and
   `log.txt.gz`.
@@ -75,12 +76,14 @@ HiGHS needs no license, so a HiGHS batch can run as many jobs at once as THROTTL
 ## The image
 
 `.github/workflows/batch-image.yml` builds the image when a `batch-image-*` tag is pushed or when run by hand from the
-Actions tab, and pushes `ghcr.io/vsrikrish/sienna_ny-batch:<commit>` and `:latest`. Make the package public in its
+Actions tab, and pushes `ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>` and `:latest` (NY-Energy-Transition
+in lower case, because image names can't contain capitals). Images built before 2026-12-13, when the repository moved
+from vsrikrish to NY-Energy-Transition, are under `ghcr.io/vsrikrish/sienna_ny-batch`. Make the package public in its
 GitHub settings so the clusters and AWS can pull it without credentials. On a cluster, convert it once:
 
 ```
 module load singularity/3.7.1        # Hopper. On Spiedie use apptainer in place of singularity; confirm the module with module avail apptainer
-singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/vsrikrish/sienna_ny-batch:<commit>
+singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>
 ```
 
 ## Hopper and Spiedie
