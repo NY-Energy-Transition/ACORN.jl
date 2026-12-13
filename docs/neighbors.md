@@ -80,9 +80,21 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 The columns ACORN reads are `region`, `bus_id` and `share` (loads); `Name`, `bus_id`, `UnitType`, `FuelType`, `Pmax`,
 `Pmin`, `maxRamp10`, `HeatRateLM_1`, `HeatRateLM_0`, `COST_1`, `region` and `fuel_price_column` (thermal); `Name`,
 `bus_id`, `Pmax`, `region` and `kind` (renewables); `Name`, `bus_id`, `Pmax` and `region` (hydro); and `Name`,
-`bus_id`, `EndCap`, `EndEnergyCap` and `region` (storage). Every row's bus must be in its region's zone in
-`bus_config.csv`. ACORN stops with an error if a file or column is missing, a region's shares do not sum to 1, a month
-is missing from the factors, or a `fuel_price_column` names no column of the fuel price file.
+`bus_id`, `EndCap`, `EndEnergyCap` and `region` (storage). ACORN stops with an error if:
+- a file or column is missing;
+- a row's region is not `ISONE`, `PJM` or `IESO`, or its bus is not in `bus_config.csv` or not in the region's zone;
+- `loads.csv` lists a bus twice, a share is negative, or a region's shares do not sum to 1;
+- `monthly_factors.csv` lacks a month or has a factor that is not positive;
+- `neighbor_load_<year>.csv` has a negative load;
+- a thermal row has neither a `fuel_price_column` nor a `COST_1`, or its `fuel_price_column` names no column of the fuel
+  price file;
+- a renewable row's `kind` is not `wind` or `solar`;
+- a table has units in a region that has no rows in `loads.csv`;
+- a capacity factor is missing, not finite or negative.
+
+It warns if a capacity factor is above 1, or if a thermal unit's `FuelType` is not one ACORN knows (the unit is then
+recorded as fuel OTHER). `scripts/compare_runs.py` reports every thermal unit whose name starts with `Hydrogen_` as
+New York's hydrogen generation, so a neighbor hydrogen unit needs a name that starts otherwise.
 
 Outputs, besides the usual files:
 - `neighbors.csv`: per region and hour, load, generation by technology (thermal, wind, solar, hydro), storage discharge
@@ -98,23 +110,30 @@ Outputs, besides the usual files:
 - `zone_flows.csv` includes the links' flows. `ties.csv` lists the HQ Sources only.
 - The CO2 and curtailment files cover New York's units only.
 - The objective includes the neighbors' production cost, so it cannot be compared with a `"sources"` run's.
+- `scripts/compare_runs.py` adds each region's hourly net flow into New York, from `neighbors.csv`, to the imports and
+  exports.
 
 ## Placement of load and generators inside a region
 
 The lines inside each region are unrated, but paths through New York run in parallel with them, so a transfer between
-two buses of one region flows partly over New York's border branches. From the network's PTDF (computed 2026-12-13),
-of 1 MW moved from bus 124 to bus 138 inside PJM, 0.70 MW crosses branch 67-138 (rated 660 MW) and 0.34 MW crosses
-75-124; of 1 MW moved from bus 29 to bus 35 inside ISO-NE, 0.33 MW crosses 29-37 (rated 200 MW); and of 1 MW moved
-from bus 100 to bus 102 inside IESO, 0.40 MW crosses 48-100 (rated 450 MW). Where a region's generators sit at
-different buses from its load, the model must dispatch them so that these flows stay within the branch ratings, or
-shed load, in the neighbor and in New York.
+two buses of one region flows partly over New York's border branches. From the network's power transfer distribution
+factors (PTDF, computed 2026-12-13): of 1 MW moved from bus 124 to bus 138 inside PJM, 0.70 MW passes through New
+York, entering on 75-124 (0.34 MW) and 66-134 (0.36 MW) and leaving on 67-138 (rated 660 MW). Of 1 MW moved from bus
+29 to bus 35 inside ISO-NE, 0.33 MW crosses 29-37 (rated 200 MW), and of 1 MW moved from bus 100 to bus 102 inside
+IESO, 0.40 MW crosses 48-100 (rated 450 MW). Where a region's generators are at different buses from its load, the
+model has to dispatch them so that these flows stay within the branch ratings, or shed load in the neighbor, in New
+York or both.
 
-In a 3-day test (the GenX least-cost run, weather year 1983, from 2019-01-01) with a synthetic fleet whose PJM thermal
-capacity sat at buses 132, 134 and 138 while 45% of PJM's load was at bus 124, PJM shed 955 GWh and New York's zones C
-and A shed 129 GWh. With the same fleet split over each region's buses by the load shares, no load was shed. Each
-`"nodes"` run prints, before the build, the flow into New York on each border branch when the region's thermal units
-run in proportion to their capacity at its mean load, and warns when that flow exceeds half a branch's rating. For the
-first test fleet it gave 6593 MW on 75-124 (rated 2000 MW); for the split fleet, 0 MW on every branch.
+In a 3-day test (the GenX least-cost run, the first three days of weather year 1983 on the 2019 calendar) with a
+synthetic fleet that put 75 of PJM's 77 GW of thermal capacity at buses 132, 134 and 138 while 45% of PJM's load was
+at bus 124, PJM shed 955 GWh and New York's zones C and A shed 129 GWh; how that shedding splits between PJM and New
+York may depend on the solver (see the open questions). With the same fleet split over each region's buses by the
+load shares, no load was shed.
+
+Before the simulation is built, each `"nodes"` run prints the flow into New York on each border branch if the region's
+thermal units together met its mean load, each in proportion to its capacity (its wind, solar, hydro and storage are
+left out), and warns when a flow exceeds half the branch's rating. For the first test fleet it gave -6593 MW on 75-124
+(6593 MW from New York into PJM; rated 2000 MW); for the split fleet, 0 MW on every branch.
 
 ## Decisions
 
@@ -180,3 +199,8 @@ uses one `fuel_price_file` for every weather year.
 - Corridor limits: the corridors keep the limits of the `"sources"` model. A limit below the sum of a corridor's
   branch ratings would need a new column in `external_interconnects.csv`.
 - Neighbor pumped storage, and the neighbors' CO2 and curtailment, are not in the inputs or outputs.
+- Which side sheds: New York's and the neighbors' shedding have the same penalty (`load_shed_penalty`). In an hour when
+  both shed and the network can carry 1 MW more from one to the other within its limits, moving 1 MW of shedding from
+  one side to the other leaves the objective unchanged, so the split between New York's and a neighbor's unserved
+  energy is arbitrary and can differ between solvers. A penalty a few $/MWh higher on one side would settle it; which
+  side should shed first is not decided.
