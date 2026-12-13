@@ -159,6 +159,7 @@ time_series/
     fuelPriceWeekly_2023.csv
     <climate_scenario>/      hourly series, one file per series and year
 preprocessing/               weather-dependent transmission ratings
+docs/                        design documents
 ny-load-model/               the load model (git submodule)
 scripts/                     analysis of results folders, and one-off cluster jobs
 batch/                       batch runs on SLURM clusters and AWS Batch
@@ -181,6 +182,10 @@ rarely change, apart from expanding connections.
 
 `runs/test_run/simulation.json` sets `sim_years` to 1982 through 2018, but the repository's series cover 1983 only.
 To run `test_run`, set `RUN_NAME="test_run"` in `config.env` and change `sim_years` to `1983`.
+
+sienna_ny reads no GenX output. [ny-energy-transition](https://github.com/vsrikrish/ny-energy-transition) builds runs
+from a GenX capacity-expansion solution, with GenX's new capacity sited at buses, GenX's gas fleet and hourly tie
+limits. It writes the run folder and its series in the formats described here, and pins a commit of sienna_ny.
 
 ### Run the model
 
@@ -363,6 +368,9 @@ resort to absorb excess supply (overgeneration), not a way to earn revenue. The 
 exports: under the default `thermal_formulation`, every ThermalStandard unit (the fossil-fuel, nuclear and hydrogen
 units) runs at or above its Pmin, and when load is below their combined output at Pmin, the problem is infeasible
 without exports.
+
+`docs/neighbors.md` proposes an option, `neighbors: "nodes"`, that represents ISO-NE, PJM and IESO by their own load
+and generators on their external buses.
 
 ## Known issues
 
