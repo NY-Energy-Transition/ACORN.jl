@@ -85,3 +85,22 @@ def test_version2_folder_with_a_table_as_csv(tmp_path):
     stats = pack_results.pack(v2, tmp_path / "out")
     assert stats["tables"] == 2 and (tmp_path / "out" / "ActivePowerVariable__HydroDispatch_UC.csv").exists()
     assert (tmp_path / "out" / "results.nc").read_bytes() == (v2 / "results.nc").read_bytes()
+
+
+def test_zonal_only_folder(tmp_path, capsys):
+    """With results_detail "zonal" (schema version 3) a folder has zonal.nc and no tables: packing copies the files
+    and writes no results.nc, and read_table finds nothing."""
+    v3 = tmp_path / "v3"
+    v3.mkdir()
+    xr.Dataset({"generation_mw": (("time", "zone"), np.ones((3, 2)))},
+               coords={"time": TIMES, "zone": ["A", "B"]}).to_netcdf(v3 / "zonal.nc")
+    pd.DataFrame({"unit": ["gas_a"], "type": ["gas_cc"], "generation_mwh": [3.0]}).to_csv(v3 / "unit_summary.csv",
+                                                                                         index=False)
+    out = tmp_path / "out"
+    pack_results.main([str(v3), str(out)])
+    assert "no PowerSimulations tables" in capsys.readouterr().out
+    assert not (out / "results.nc").exists()
+    assert (out / "zonal.nc").read_bytes() == (v3 / "zonal.nc").read_bytes()
+    assert (out / "unit_summary.csv").exists()
+    assert psi_tables.read_table(v3, "ActivePowerVariable__ThermalStandard") is None
+    assert psi_tables.table_keys(v3, "ActivePowerVariable__*") == []

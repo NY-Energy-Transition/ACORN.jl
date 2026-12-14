@@ -4,17 +4,32 @@ Usage: uv run python scripts/compare_runs.py label=<results dir> [label=<results
 
 Rows: the number of steps, the objective summed over steps (each step's objective covers its whole horizon, so with a
 48 h horizon and a 24 h interval every hour is counted about twice), run time, steps not solved to optimality,
-shedding by zone, hydrogen generation by zone and its peak, gas generation, CO2, imports and exports in total, imports
-per Source that imports, and the share curtailed by type. For a run with neighbors "nodes", the imports and exports
-include each region's hourly net flow into New York from neighbors.csv, and a row per region that imports.
+shedding by zone, New York's hydrogen generation by zone (co2_by_unit.csv) and its peak (zonal.nc, or for results
+written before schema version 3, the ThermalStandard units in results.nc whose names start with Hydrogen_), gas
+generation, CO2, imports and exports in total, imports per Source that imports, and the share curtailed by type. For a
+run with neighbors "nodes", the imports and exports include each region's hourly net flow into New York from
+neighbors.csv, and a row per region that imports.
 """
 import json
 import sys
 from pathlib import Path
 
 import pandas as pd
+import xarray as xr
 
 from psi_tables import read_table
+
+
+def hydrogen_peak(R):
+    """New York's largest hourly hydrogen generation (MW), or None if the folder has neither zonal.nc nor the table."""
+    if (R / "zonal.nc").exists():
+        with xr.open_dataset(R / "zonal.nc") as ds:
+            ny = ds.zone.values[ds.zone_in_new_york.values == 1]
+            return float(ds.generation_mw.sel(type="hydrogen", zone=ny).sum("zone").max())
+    th = read_table(R, "ActivePowerVariable__ThermalStandard")
+    if th is None:
+        return None
+    return th[th.name.str.startswith("Hydrogen_")].groupby("DateTime").value.sum().max()
 
 
 def summary(R):
@@ -32,13 +47,12 @@ def summary(R):
     r["shed, MWh"] = u.unserved_mwh.sum()
     for z in u.index[u.unserved_mwh > 0]:
         r[f"shed {z}, MWh / h / peak MW"] = f"{u.unserved_mwh[z]:.0f} / {u.hours[z]} / {u.peak_mw[z]:.0f}"
-    th = read_table(R, "ActivePowerVariable__ThermalStandard")
-    h2 = th[th.name.str.startswith("Hydrogen_")]
-    r["hydrogen, GWh"] = h2.value.sum() / 1e3
-    for z, g in h2.groupby(h2.name.str.split("_").str[1]):
-        r[f"hydrogen {z}, GWh"] = g.value.sum() / 1e3
-    r["hydrogen peak, MW"] = h2.groupby("DateTime").value.sum().max()
     co2 = pd.read_csv(R / "co2_by_unit.csv")
+    h2 = co2[co2.fuel == "hydrogen"]
+    r["hydrogen, GWh"] = h2.generation_mwh.sum() / 1e3
+    for z, g in h2.groupby("zone"):
+        r[f"hydrogen {z}, GWh"] = g.generation_mwh.sum() / 1e3
+    r["hydrogen peak, MW"] = hydrogen_peak(R)
     r["gas, GWh"] = co2[co2.fuel == "Natural Gas"].generation_mwh.sum() / 1e3
     r["CO2, Mt"] = co2.co2_t.sum() / 1e6
     ties = pd.read_csv(R / "ties.csv")
