@@ -36,7 +36,7 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM and IESO.
 
 | File | Written | One row per | Columns |
 |---|---|---|---|
-| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, and the run's options |
+| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), and the run's options |
 | `status.json` | always | | `run_status`, PowerSimulations' final status |
 | `simulation.log` | always | | PowerSimulations' log |
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
@@ -56,13 +56,15 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM and IESO.
 | `curtailment_hourly.csv` | always | hour, zone and type | `DateTime`, `zone`, `type`, `available_mw`, `dispatched_mw`, `curtailed_mw` |
 | `curtailment_summary.csv` | always | zone and type | `zone`, `type`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
 | `hydro_energy_periods.csv` | `hydro_energy_periods` | large hydro unit and period | `unit`, `period`, `hours`, `energy_mwh`, `pmax_mw` |
+| `flexible_demand.csv` | `flexible_demand` with a fraction above 0 (the default) | flexible demand device (load bus and component) | `device`, `component`, `bus`, `zone`, `capacity_mw`, `fraction`, `max_advance_hours`, `max_delay_hours`, `deferred_mwh`, `added_mwh`, `backlog_end_mwh` |
 | `neighbors.csv` | `neighbors: "nodes"` | hour and region | `DateTime`, `region`, `load_mw`, `thermal_mw`, `wind_mw`, `solar_mw`, `hydro_mw`, `storage_discharge_mw`, `storage_charge_mw`, `shed_mw`, `net_export_to_ny_mw` |
 | `neighbor_ties.csv` | `neighbors: "nodes"` | hour and border branch or link | `DateTime`, `region`, `tie`, `kind`, `ext_bus`, `ny_bus`, `rating_mw`, `flow_to_ny_mw` |
 | `ptdf.csv` | `price_duals` | branch | `branch`, then one column per bus number: the branch's PTDF |
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |
 
 The docstrings of `export_network_flows` and `export_curtailment` (`src/post_process.jl`), `export_neighbors`
-(`src/neighbors.jl`) and `write_price_inputs` (`src/network_options.jl`) define each column.
+(`src/neighbors.jl`), `write_price_inputs` (`src/network_options.jl`) and `export_flexible_demand`
+(`src/flexible_demand.jl`) define each column.
 
 PowerSimulations' own tables (its variables, auxiliary variables, parameters, duals and expressions) are in one NetCDF
 file, `results.nc`. Each table is one (time × component) array named `<key>_UC`, where `<key>` is PowerSimulations' name
@@ -78,6 +80,19 @@ import xarray as xr
 ds = xr.open_dataset("results.nc")
 ds["ActivePowerVariable__ThermalStandard_UC"].to_pandas()        # time x component
 ```
+
+With flexible demand on, `results.nc` also holds five arrays whose components are the flexible demand devices,
+`flex_<component>_<bus>` (`src/flexible_demand.jl` gives the formulation):
+
+| Array | Unit | Value in each hour |
+|---|---|---|
+| `FlexLoadDeferred__ShiftablePowerLoad_UC` | MW | load taken out of the hour (served later, or already served earlier), d_t |
+| `FlexLoadAdded__ShiftablePowerLoad_UC` | MW | load added in the hour, r_t |
+| `FlexLoadBacklog__ShiftablePowerLoad_UC` | MWh | backlog at the end of the hour, s_t: positive is load owed, negative is load served early |
+| `ActivePowerTimeSeriesParameter__ShiftablePowerLoad_UC` | MW | the device's flexible profile, f_t, the most it can take out of the hour |
+| `FlexBusLoadParameter__ShiftablePowerLoad_UC` | MW | the bus's load before shifting (net of distributed PV and small hydro, at least 0), L_t |
+
+A bus's load after shifting is L_t minus the sum of its devices' d_t plus the sum of their r_t.
 
 `scripts/psi_tables.py` reads a table in the long form PowerSimulations exports (`DateTime`, `name`, `value`), from
 `results.nc`, from a `<key>_UC.csv` beside it, or from the CSV files of version 1. In Julia,
