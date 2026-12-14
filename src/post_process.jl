@@ -138,7 +138,9 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
   branches and links between them;
 - `ties.csv`: hourly import and export per Source with its zone and caps;
 - `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
-  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps);
+  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps). flow_mw is
+  PowerSimulations' InterfaceTotalFlow, the directed sum of the interface's flows plus slack_up_mw less
+  slack_down_mw: slack_down_mw is flow above ub_mw and slack_up_mw flow below lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM, IESO), and the PTDF reference-bus slack (unserved: SystemBalanceSlackUp;
   excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -250,9 +252,12 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         DataFrames.rename!(ifl, :name => :interface, :value => :flow_mw)
         slack = Dict{Tuple{Symbol, String, DateTime}, Float64}()
         for key in PSI.list_variable_names(res), (kind, dir) in (("InterfaceFlowSlackUp", :up), ("InterfaceFlowSlackDown", :dn))
-            startswith(key, kind * "__TransmissionInterface") || continue
+            prefix = kind * "__TransmissionInterface__"
+            startswith(key, prefix) || continue
+            # one table per interface, named after it; its rows are named after the table, not the interface
+            n = key[(length(prefix) + 1):end]
             for r in eachrow(_read_long(res, key))
-                slack[(dir, r.name, r.DateTime)] = r.value
+                slack[(dir, n, r.DateTime)] = r.value
             end
         end
         h = _hour_index.(ifl.DateTime)
