@@ -84,7 +84,8 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
   link (NY zones and the ISONE, IESO and PJM areas), positive from the first-named to the second, summed over the
   branches and links between them;
 - `ties.csv`: hourly import and export per Source with its zone and caps;
-- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface;
+- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
+  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps);
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM, IESO), and the PTDF reference-bus slack (unserved: SystemBalanceSlackUp;
   excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -97,11 +98,13 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 Keywords: `interface_ratio`, `line_ratio` (hourly rating ratios, as attached), `tie_caps` (hourly MW import/export
 caps), `tie_static` (source, import_mw, export_mw: the caps ties.csv shows when `tie_caps` is nothing), `shed_units`
 (from add_shed_units!), `load_zones` (NY zones with load), `thermal_units` (unit, zone, fuel, heat_rate, no_load;
-MMBtu/MWh and MMBtu/h), `neighbor_regions` (with neighbors "nodes", the regions with load at external buses).
+MMBtu/MWh and MMBtu/h), `neighbor_regions` (with neighbors "nodes", the regions with load at external buses),
+`interface_bounds` (name => (lb, ub), hourly MW limits of the interfaces whose limits are not their static limits times
+`interface_ratio`, from add_tie_caps!).
 """
 function export_network_flows(res, sys, path; interface_ratio=nothing, line_ratio=nothing, tie_caps=nothing,
                               tie_static=nothing, shed_units=nothing, load_zones=String[], thermal_units=nothing,
-                              neighbor_regions=String[])
+                              neighbor_regions=String[], interface_bounds=Dict())
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     zone_of_bus = Dict(PSY.get_number(b) => PSY.get_name(PSY.get_area(b)) for b in PSY.get_components(PSY.ACBus, sys))
 
@@ -202,8 +205,10 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         h = _hour_index.(ifl.DateTime)
         ifc = Dict(PSY.get_name(i) => i for i in PSY.get_components(PSY.TransmissionInterface, sys))
         ratio(i, n) = (interface_ratio !== nothing && n in names(interface_ratio)) ? interface_ratio[i, n] : 1.0
-        ifl.lb_mw = [PSY.get_active_power_flow_limits(ifc[n]).min * ratio(i, n) for (i, n) in zip(h, ifl.interface)]
-        ifl.ub_mw = [PSY.get_active_power_flow_limits(ifc[n]).max * ratio(i, n) for (i, n) in zip(h, ifl.interface)]
+        limit(i, n, k) = haskey(interface_bounds, n) ? interface_bounds[n][k][i] :
+                         getproperty(PSY.get_active_power_flow_limits(ifc[n]), k == :lb ? :min : :max) * ratio(i, n)
+        ifl.lb_mw = [limit(i, n, :lb) for (i, n) in zip(h, ifl.interface)]
+        ifl.ub_mw = [limit(i, n, :ub) for (i, n) in zip(h, ifl.interface)]
         ifl.slack_up_mw = [get(slack, (:up, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
         ifl.slack_down_mw = [get(slack, (:dn, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
         sort!(ifl, [:interface, :DateTime])

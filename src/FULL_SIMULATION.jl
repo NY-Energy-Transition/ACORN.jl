@@ -590,6 +590,7 @@ load_zones = sort(unique(collect(values(bus_zone))))
 interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
+interface_bounds = Dict()
 internal_interfaces = ["IF_" * string(idx) for idx = 1:nrow(df_iflim)]
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
@@ -609,6 +610,8 @@ if tie_limits_mode == "hourly"
     f_tie = joinpath(ENV["TIMESERIES_DIR"], "tie_limits_$(sim_year).csv")
     attach_tie_limits!(sys, f_tie, source_static)
     tie_caps = read_hourly_csv(f_tie)
+    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links
+    neighbor_nodes && (interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty))
 end
 PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 
@@ -779,7 +782,8 @@ println("Total simulation objective value: $(round(total_objective; digits=2))")
 
 export_network_flows(results_uc, sys, results_path;
     interface_ratio=interface_ratio, line_ratio=line_ratio, tie_caps=tie_caps, tie_static=source_static,
-    shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions)
+    shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions,
+    interface_bounds=interface_bounds)
 # A failure in the neighbors' outputs is logged rather than stopping the run before its other outputs.
 if neighbors !== nothing
     try

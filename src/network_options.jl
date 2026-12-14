@@ -7,7 +7,9 @@
 #                             the ratings of the lines that have their own rating (three border lines; both files in
 #                             TIMESERIES_DIR)
 #   tie_limits                "static"* | "hourly"  hourly import and export caps per Source from
-#                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export)
+#                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export);
+#                             with neighbors "nodes", the caps of ISO-NE's, PJM's and IESO's Sources bind the flows on
+#                             their border branches and links instead (Ties_* interfaces, add_tie_caps! in neighbors.jl)
 #   internal_interface_slack  true* | false         false makes IF_1..IF_11 hard limits (corridors keep slack)
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
@@ -32,6 +34,8 @@ const THERMAL_FORMULATIONS = Dict(
 )
 
 is_corridor(name) = endswith(name, "_corridor")
+# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
+is_tie_cap(name) = startswith(name, "Ties_")
 
 function read_hourly_csv(path)
     isfile(path) || error("missing input $path")
@@ -160,15 +164,16 @@ end
 
 Set one ServiceModel per interface. Internal interfaces (IF_1..IF_11) are VariableMaxInterfaceFlow when their ratings
 vary by hour, with or without slack; the import corridors (IF_<area>_corridor) keep ConstantMaxInterfaceFlow with
-slack.
+slack; the hourly tie caps (Ties_*) are VariableMaxInterfaceFlow with slack.
 """
 function set_interface_models!(template, sys; dynamic::Bool, internal_slack::Bool, duals::Bool)
     for iface in PSY.get_components(PSY.TransmissionInterface, sys)
         name = PSY.get_name(iface)
         corridor = is_corridor(name)
-        formulation = (dynamic && !corridor) ? VariableMaxInterfaceFlow : ConstantMaxInterfaceFlow
+        tie_cap = is_tie_cap(name)
+        formulation = (tie_cap || (dynamic && !corridor)) ? VariableMaxInterfaceFlow : ConstantMaxInterfaceFlow
         set_service_model!(template, ServiceModel(PSY.TransmissionInterface, formulation, name;
-            use_slacks=corridor || internal_slack,
+            use_slacks=corridor || tie_cap || internal_slack,
             duals=duals ? [InterfaceFlowLimit] : DataType[]))
     end
     return
@@ -209,6 +214,39 @@ function PSI.construct_service!(
     PSI.add_parameters!(container, PSI.MinInterfaceFlowLimitParameter, interface, model)
     PSI.add_parameters!(container, PSI.MaxInterfaceFlowLimitParameter, interface, model)
     PSI.add_feedforward_arguments!(container, model, interface)
+    return
+end
+
+# HVDC links in an interface. A TransmissionInterface's contributing devices must be AC branches, so the links of an
+# interface (with their directions) are listed here by interface name (add_tie_caps! in neighbors.jl), and this method,
+# more specific than PSI's (PTDFPowerModel only), adds their flows to the interface's expression after PSI has added
+# the AC branches'. An interface with links only lists one AC branch with direction 0, which PSI's method is skipped
+# for. With no interface listed, the method is PSI's.
+const INTERFACE_LINKS = Dict{String, Vector{Pair{String, Float64}}}()
+
+function PSI.add_to_expression!(
+    container::PSI.OptimizationContainer,
+    ::Type{PSI.InterfaceTotalFlow},
+    ::Type{PSI.PTDFBranchFlow},
+    service::PSY.TransmissionInterface,
+    model::PSI.ServiceModel{PSY.TransmissionInterface, PSI.VariableMaxInterfaceFlow},
+    network_model::PSI.NetworkModel{PSI.PTDFPowerModel},
+)
+    name = PSY.get_name(service)
+    links = get(INTERFACE_LINKS, name, nothing)
+    if links === nothing || any(!iszero, values(PSY.get_direction_mapping(service)))
+        invoke(PSI.add_to_expression!,
+               Tuple{PSI.OptimizationContainer, Type{PSI.InterfaceTotalFlow}, Type{PSI.PTDFBranchFlow},
+                     PSY.TransmissionInterface, PSI.ServiceModel{PSY.TransmissionInterface, PSI.VariableMaxInterfaceFlow},
+                     PSI.NetworkModel{<:PSI.AbstractPTDFModel}},
+               container, PSI.InterfaceTotalFlow, PSI.PTDFBranchFlow, service, model, network_model)
+    end
+    links === nothing && return
+    expression = PSI.get_expression(container, PSI.InterfaceTotalFlow(), PSY.TransmissionInterface)
+    flow = PSI.get_variable(container, PSI.FlowActivePowerVariable(), PSY.TwoTerminalGenericHVDCLine)
+    for (link, direction) in links, t in PSI.get_time_steps(container)
+        JuMP.add_to_expression!(expression[name, t], flow[link, t], direction)
+    end
     return
 end
 
