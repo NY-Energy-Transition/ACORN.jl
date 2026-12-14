@@ -1,6 +1,6 @@
 # ACORN's outputs
 
-This document is the results schema, version 1. Each year's `timing.json` records the version in `schema_version`.
+This document is the results schema, version 2. Each year's `timing.json` records the version in `schema_version`.
 A change to the layout, a file's name or a column's name or meaning raises the version, and this document says what
 changed.
 
@@ -66,10 +66,26 @@ the neighbor regions are ISONE, PJM and IESO.
 The docstrings of `export_network_flows` and `export_curtailment` (`src/post_process.jl`), `export_neighbors`
 (`src/neighbors.jl`) and `write_price_inputs` (`src/network_options.jl`) define each column.
 
-PowerSimulations' own tables (its variables, parameters, duals, auxiliary variables and expressions) are written one
-file each, as `<key>_UC.csv`, where `<key>` is PowerSimulations' name for the table, such as
-`ActivePowerVariable__ThermalStandard`. Each has the columns `DateTime`, `name` (the component) and `value`. A batch
-job packs them into one NetCDF file, `results.nc`, with one (time × component) array per table (`batch/README.md`).
+PowerSimulations' own tables (its variables, auxiliary variables, parameters, duals and expressions) are in one NetCDF
+file, `results.nc`. Each table is one (time × component) array named `<key>_UC`, where `<key>` is PowerSimulations' name
+for the table, such as `ActivePowerVariable__ThermalStandard`, with characters other than letters, digits and
+underscores replaced by `_`. The array's components (units, branches or buses) are the coordinate `<array>_component`,
+and its attributes `key` and `kind` give PowerSimulations' key and the kind of table. A component without a value in an
+hour is NaN. A table that has no rows, or more columns than a time and a component, is written as `<key>_UC.csv`
+instead. The file's attributes give `schema_version`, `run_name` and `year`. In Python:
 
-A batch job's folder also holds `job.json`, `log.txt.gz`, and `DONE` or `FAILED` (`batch/README.md`), and gzips the
-CSV files larger than 5 MB.
+```python
+import xarray as xr
+ds = xr.open_dataset("results.nc")
+ds["ActivePowerVariable__ThermalStandard_UC"].to_pandas()        # time x component
+```
+
+`scripts/psi_tables.py` reads a table in the long form PowerSimulations exports (`DateTime`, `name`, `value`), from
+`results.nc` or from the CSV files of version 1. In Julia, `NCDataset("results.nc")` reads the file and
+`ds["ActivePowerVariable__ThermalStandard_UC"][:, :]` an array, with NCDatasets' dimensions reversed (component × time).
+
+In version 1, PowerSimulations' tables were CSV files, `<key>_UC.csv`, each with the columns `DateTime`, `name` and
+`value`, and a batch job packed them into `results.nc`.
+
+A batch job's folder also holds `job.json`, `log.txt.gz`, and `DONE` or `FAILED` (`batch/README.md`). The job gzips CSV
+files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tables as float32.

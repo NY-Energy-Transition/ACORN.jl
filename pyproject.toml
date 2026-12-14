@@ -8,6 +8,7 @@ dependencies = [
     "ipykernel>=7.2.0",
     "jupyter>=1.1.1",
     "matplotlib>=3.10.8",
+    "netcdf4>=1.7",
     "numpy>=2.4.4",
     "ny-load-model",
     "pandas>=3.0.2",

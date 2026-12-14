@@ -2,18 +2,21 @@
 # requires-python = ">=3.11"
 # dependencies = ["pandas>=2.2", "xarray>=2024.1", "netCDF4>=1.7"]
 # ///
-"""Pack a sienna_ny results folder for storage: PowerSimulations' tables into one NetCDF file, the rest kept as CSV.
+"""Pack an ACORN results folder for storage: PowerSimulations' tables in one NetCDF file, the rest kept as CSV.
 
 Usage: python batch/pack_results.py <results dir> <out dir> [--float32] [--gzip-over-mb 5]
 
-PowerSimulations writes each variable, parameter and expression as a long CSV (DateTime, name, value): 738 MB of the
-791 MB that a full year of a 2040 portfolio (about 240 generating and storage units) wrote. Each becomes one variable
-of results.nc with dimensions (time, <variable>_component), stored losslessly with zlib and the shuffle filter; the
-year's 738 MB of tables pack into 37 MB. --float32 keeps about 7 significant digits and halves the file again
-(18 MB). The variable's name is the CSV's stem with characters other than letters, digits and underscores replaced by
-"_"; the original file name is in its "source_file" attribute.
+ACORN writes PowerSimulations' variables, parameters, duals and expressions to results.nc (docs/outputs.md, results
+schema version 2), stored losslessly with zlib and the shuffle filter. This copies it, or with --float32 rewrites it
+keeping about 7 significant digits, which halves the file.
 
-Every other file (sienna_ny's own outputs, optimizer_stats.csv, timing.json, status.json) is copied as it is, and CSVs
+Results written before version 2 have each table as a long CSV (DateTime, name, value): 738 MB of the 791 MB that a
+full year of a 2040 portfolio (about 240 generating and storage units) wrote. This packs those tables into results.nc
+as ACORN now writes it: one variable per table with dimensions (time, <variable>_component), named after the CSV's
+stem with characters other than letters, digits and underscores replaced by "_", and the original file name in its
+"source_file" attribute. The year's 738 MB of tables pack into 37 MB, or 18 MB with --float32.
+
+Every other file (ACORN's own outputs, optimizer_stats.csv, timing.json, status.json) is copied as it is, and CSVs
 larger than --gzip-over-mb are gzipped (pandas reads .csv.gz directly). Subfolders are skipped.
 
 Read back with xarray:
@@ -49,11 +52,30 @@ def wide(path):
     return w.sort_index()
 
 
+def copy_nc(src, nc, float32):
+    """Copy ACORN's results.nc, or rewrite it with its float64 tables as float32. Returns the number of tables."""
+    with xr.open_dataset(src) as ds:
+        tables = [k for k, v in ds.data_vars.items() if v.ndim == 2 and v.dims[0] == "time"]
+        if float32:
+            ds = ds.load()
+            encoding = {k: dict(zlib=True, complevel=4, shuffle=True) for k in tables}
+            for k in tables:
+                ds[k] = ds[k].astype(np.float32)
+            ds.attrs["float_storage"] = "float32"
+            ds.to_netcdf(nc, engine="netcdf4", encoding=encoding)
+    if not float32:
+        shutil.copy2(src, nc)
+    return len(tables)
+
+
 def pack(results, out, float32=False, gzip_over_mb=5.0):
     results, out = Path(results), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     data, encoding, raw_bytes, kept = {}, {}, 0, []
+    src_nc = results / "results.nc"
     for path in sorted(results.iterdir()):
+        if path == src_nc:
+            continue
         if path.suffix == ".csv" and is_psi_table(path):
             w = wide(path)
             name = var_name(path.stem)
@@ -77,6 +99,11 @@ def pack(results, out, float32=False, gzip_over_mb=5.0):
                 shutil.copy2(path, out / path.name)
             kept.append(path.name)
     nc = out / "results.nc"
+    if src_nc.exists():
+        if data:
+            raise ValueError(f"{results} has both results.nc and PowerSimulations tables as CSV")
+        n = copy_nc(src_nc, nc, float32)
+        return dict(tables=n, table_csv_mb=0.0, netcdf_mb=nc.stat().st_size / 1e6, other_files=len(kept))
     if data:
         ds = xr.Dataset({k: v for k, v in data.items() if k != "time"}, coords={"time": data["time"]})
         ds.attrs["float_storage"] = "float32" if float32 else "float64 (lossless)"
@@ -94,8 +121,9 @@ def main(argv=None):
     ap.add_argument("--gzip-over-mb", type=float, default=5.0, help="gzip other CSVs larger than this (default 5)")
     a = ap.parse_args(argv)
     s = pack(a.results, a.out, a.float32, a.gzip_over_mb)
-    print(f"{s['tables']} PowerSimulations tables, {s['table_csv_mb']:.0f} MB of CSV -> results.nc "
-          f"{s['netcdf_mb']:.1f} MB; {s['other_files']} other files copied")
+    source = f"{s['table_csv_mb']:.0f} MB of CSV" if s["table_csv_mb"] else "ACORN's results.nc"
+    print(f"{s['tables']} PowerSimulations tables, {source} -> results.nc {s['netcdf_mb']:.1f} MB; "
+          f"{s['other_files']} other files copied")
 
 
 if __name__ == "__main__":
