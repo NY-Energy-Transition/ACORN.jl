@@ -1,9 +1,10 @@
 # Neighboring systems as load and generators
 
-Status: implemented on 2026-12-13 as the option `"neighbors": "nodes"`, off by default (`"sources"`). The
-implementation was tested on a small synthetic neighbor fleet only; it has not been validated against historical flows
-or prices (decision 6). ACORN represents ISO-NE, PJM and IESO either as Sources on New York's buses (the default) or by
-their own load and generators on their external buses. Decisions are dated; the open questions are listed at the end.
+Status: implemented on 2026-12-13 as the option `"neighbors": "nodes"`, off by default (`"sources"`). The implementation
+was tested on synthetic neighbor fleets and on 2 days of the least-cost portfolio; it has not been validated against
+historical flows or prices (decision 6). ACORN represents ISO-NE, PJM and IESO either as Sources on New York's buses
+(the default) or by their own load and generators on their external buses. Decisions are dated; the open questions are
+listed at the end.
 
 ## Neighbors as Sources (the default)
 
@@ -32,18 +33,35 @@ three HVDC Sources stand in for them. With `tie_limits: "hourly"`, each Source's
 
 With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
 - Sources: only the rows of `external_interconnects.csv` whose `interface` is `HQ`. With `tie_limits: "hourly"`, the
-  HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run, and only their columns are read.
+  HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run.
 - Corridors: as with `"sources"`, from every row of `external_interconnects.csv` that lists border branches, so
   `IF_NEISO_corridor` (-1400 to 1400 MW over 29-37 and 35-73), `IF_IESO_corridor` (-1950 to 1600 MW over 48-100,
   54-102 and 54-103) and `IF_PJM_corridor` (-2975 to 2975 MW over 66-134, 67-138 and 75-124). The links are not in
-  them. The PJM corridor's limit equals the sum of its branches' ratings (315 + 660 + 2000 MW), so it never binds, and
-  the IESO corridor's export limit (1950 MW) is above the sum of its branches' ratings (1750 MW).
+  them. A corridor counts each branch's flow from its from-bus to its to-bus. `IF_NEISO_corridor` limits imports and
+  exports to 1400 MW each. IESO's branches start in New York, so `IF_IESO_corridor` limits exports to IESO to 1600 MW
+  and imports from IESO to 1950 MW, which is above the sum of its branches' ratings (1750 MW); the IESO Source's limits
+  are the other way round (imports up to 1600 MW, exports up to 1950 MW). The PJM corridor's limits equal the sum of
+  its branches' ratings (315 + 660 + 2000 MW), so it never binds.
 - Links: each row of `hvdc_config.csv` with a nonzero `status` becomes a lossless `TwoTerminalGenericHVDCLine` (device
   model `HVDCTwoTerminalLossless`) from `from_bus` (external) to `to_bus` (New York), with its flow between `Pmin` and
   `Pmax`: NPX1385CSC 21-80 at ±530 MW, Neptune 124-79, HTP 125-81 and VFT 125-81 at ±660 MW each.
 - Tie limits to ISO-NE, PJM and IESO: the ratings of the border branches (`rating_A` in `branch_config.csv`: 29-37
   200 MW, 35-73 1400 MW, 48-100 450 MW, 54-102 and 54-103 650 MW each, 66-134 315 MW, 67-138 660 MW, 75-124 2000
-  MW), the links' limits and the corridors. GenX's hourly caps are not used for them.
+  MW), the links' limits and the corridors. With `tie_limits: "hourly"`, the caps that `tie_limits_<year>.csv` gives
+  the Sources of ISO-NE, PJM and IESO also bind, as `TransmissionInterface`s named `Ties_*` with hourly limits
+  (`add_tie_caps!` in `src/neighbors.jl`). Positive flow is into New York:
+  - `Ties_ISONE_AC`, `Ties_PJM_AC` and `Ties_IESO_AC`: the flow into New York summed over the region's border
+    branches, at most the sum of the `_import` caps of the region's Sources that list border branches
+    (`Source_NEISO_37`; `Source_PJM_66`, `Source_PJM_67` and `Source_PJM_75`; `Source_IESO_54`) and at least minus the
+    sum of their `_export` caps;
+  - `Ties_NEISO_HVDC` (NPX1385CSC), `Ties_PJM_HVDC_Neptune` (Neptune) and `Ties_PJM_HTP_VFT` (HTP and VFT together):
+    the flow into New York on the links between the HVDC Source's bus and the region, within that Source's caps.
+
+  In an hour when a cap can't be met, the interface's slack takes the excess at `interface_penalty`, as for the
+  corridors, so the step stays feasible. PowerSimulations 0.33.5 does not count links in an interface's flow under the
+  PTDF network model, so `src/network_options.jl` adds them (see `add_tie_caps!`). With `tie_limits: "static"`, no
+  `Ties_*` interface is built. In the 2-day test of decision 10, rerun with the caps, every flow stayed within its
+  caps in every hour, and no slack was used.
 - Load: a `StandardLoad` named `load_<bus>` at each bus of `loads.csv`. In each hour, its load is the region's column
   of `neighbor_load_<year>.csv` times the bus's share times the factor in `monthly_factors.csv` for the hour's month
   (2019 calendar).
@@ -108,6 +126,7 @@ Outputs, besides the usual files:
   totals in `batch/job.py`'s `DONE` and in `batch/collect.py` are New York's. `DONE` reports the neighbors' shedding
   separately, as `unserved_neighbors_mwh`.
 - `zone_flows.csv` includes the links' flows. `ties.csv` lists the HQ Sources only.
+- `interfaces.csv` includes the `Ties_*` interfaces, with their hourly limits (`lb_mw`, `ub_mw`) and slacks.
 - The CO2 and curtailment files cover New York's units only.
 - The objective includes the neighbors' production cost, so it cannot be compared with a `"sources"` run's.
 - `scripts/compare_runs.py` adds each region's hourly net flow into New York, from `neighbors.csv`, to the imports and
@@ -158,6 +177,11 @@ By Vivek:
   8. The corridors leave out the links, and the HQ Sources keep `tie_limits: "hourly"`.
   9. The tie limits to ISO-NE, PJM and IESO are the ratings of the border branches and the links, not GenX's hourly
      caps.
+  10. Later the same day, replacing 9: with `tie_limits: "hourly"`, GenX's hourly caps also bind the flows to ISO-NE,
+      PJM and IESO, per region over the border branches and per HVDC Source over the links, with a slack at
+      `interface_penalty`. In a 2-day test (4-5 June of weather year 1983) without them, New York exported 4955 MW to
+      PJM at 2 a.m. on 4 June: the 2975 MW corridor plus Neptune, HTP and VFT at 660 MW each. Over those two days, the
+      import caps of PJM's Sources in GenX's file summed to a mean of 549 MW, and their export caps to 1055 MW.
 
 ## Where the inputs come from
 
