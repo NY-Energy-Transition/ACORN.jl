@@ -91,6 +91,7 @@ def main(argv):
         flows = pd.read_csv(d / "branch_flows.csv", index_col=0)
         rated = br[br.rating_mw.notna()]
         shed = pd.read_csv(d / "unserved_by_zone.csv", index_col=0)
+        shed = shed.drop(columns=["ISONE", "PJM", "IESO"], errors="ignore")   # neighbors "nodes": New York's only
         shed_hours = set(shed.index[shed.sum(axis=1) > 1e-6])
 
         pattern, pockets, during = Counter(), Counter(), Counter()
