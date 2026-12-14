@@ -1,5 +1,5 @@
 # src/run_year.jl
-using CSV, DataFrames, Dates, JSON, Statistics, TimeSeries
+using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
 
@@ -150,7 +150,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 1
+const RESULTS_SCHEMA_VERSION = 2
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -902,7 +902,8 @@ variables   = PSI.read_realized_variables(results_uc)
 results_path = joinpath(results.path, "results")
 mkpath(results_path)
 
-export_results_csv(results_uc, variables, "UC", results_path)
+export_results_nc(results_uc, variables, "UC", results_path;
+                  attrib=["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year])
 println("Results written to the staging folder $(results_path)")
 
 optimizer_stats = PSI.read_optimizer_stats(results_uc)
