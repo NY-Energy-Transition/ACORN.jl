@@ -32,7 +32,8 @@ on the cluster or copied there.
 
 ## Results
 
-Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`:
+Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, where `<batch>` is the spec's `name`
+(for example `current_policy`), with the files of `docs/outputs.md` and these:
 
 - `results.nc`: every PowerSimulations table (variables, parameters, expressions) as a (time × component) array,
   zlib-compressed and lossless. A full year of a 2040 portfolio (about 240 generating and storage units) packed 738 MB

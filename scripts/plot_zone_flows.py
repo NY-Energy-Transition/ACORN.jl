@@ -6,7 +6,7 @@ around the hour of peak NY load (ActivePowerTimeSeriesParameter__StandardLoad_UC
 file is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any occurs.
 
 Example:
-  python scripts/plot_zone_flows.py runs/<run>/output/1983/<simulation>/results --out zone_flows_1983.png
+  python scripts/plot_zone_flows.py runs/<run>/output/historical/1983 --out zone_flows_1983.png
 """
 import argparse
 from pathlib import Path

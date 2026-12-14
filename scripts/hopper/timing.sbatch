@@ -13,7 +13,7 @@
 #   mkdir -p logs
 #   sbatch --array=0-1 scripts/hopper/timing.sbatch          # 0: base, 1: new
 #
-# Each task writes runs/timing_<case>/output/1983/.../results/, including timing.json (build and execute wall time,
+# Each task writes runs/timing_<case>/output/historical/1983/, including timing.json (build and execute wall time,
 # total solve time) and optimizer_stats.csv (per-step solve time and MIP gap).
 # Environment: SOURCE_RUN (run whose config/ and simulation.json to start from; default test_run), GUROBI_MODULE
 # (default gurobi/13.0.0; the job loads it for GRB_LICENSE_FILE, which points to CAC's token server).
@@ -47,7 +47,7 @@ export RUN_NAME="timing_${CASE}"
 export CLIMATE_SCENARIO=historical
 export TIMESERIES_DIR="$PROJECT_DIR/time_series/$CLIMATE_SCENARIO"
 export RUN_DIR="$PROJECT_DIR/runs/$RUN_NAME"
-export OUTPUT_DIR="$RUN_DIR/output"
+export OUTPUT_DIR="$RUN_DIR/output/$CLIMATE_SCENARIO"
 export JULIA_PROJECT="$PROJECT_DIR"
 export JULIA_NUM_THREADS=1
 
