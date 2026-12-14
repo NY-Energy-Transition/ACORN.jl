@@ -32,7 +32,7 @@ empty and has no `timing.json`, so that it never deletes a folder it didn't writ
 
 Times are 2019 timestamps whatever the simulated year (`DateTime`, one row per simulated hour), since ACORN labels every
 input series with 2019 timestamps. Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are
-A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM and IESO.
+A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM_Rest and IESO.
 
 | File | Written | One row per | Columns |
 |---|---|---|---|
@@ -57,7 +57,7 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM and IESO.
 | `curtailment_summary.csv` | always | zone and type | `zone`, `type`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
 | `hydro_energy_periods.csv` | `hydro_energy_periods` | large hydro unit and period | `unit`, `period`, `hours`, `energy_mwh`, `pmax_mw` |
 | `flexible_demand.csv` | `flexible_demand` with a fraction above 0 (the default) | flexible demand device (load bus and component) | `device`, `component`, `bus`, `zone`, `capacity_mw`, `fraction`, `max_advance_hours`, `max_delay_hours`, `deferred_mwh`, `added_mwh`, `backlog_end_mwh` |
-| `neighbors.csv` | `neighbors: "nodes"` | hour and region | `DateTime`, `region`, `load_mw`, `thermal_mw`, `wind_mw`, `solar_mw`, `hydro_mw`, `storage_discharge_mw`, `storage_charge_mw`, `shed_mw`, `net_export_to_ny_mw` |
+| `neighbors.csv` | `neighbors: "nodes"` | hour and region | `DateTime`, `region`, `load_mw`, `thermal_mw`, `wind_mw`, `solar_mw`, `hydro_mw`, `storage_discharge_mw`, `storage_charge_mw`, `shed_mw`, `net_export_to_ny_mw`, `net_export_to_neighbors_mw` (to the other neighbor regions: PJM_East to PJM_Rest and its negative) |
 | `neighbor_ties.csv` | `neighbors: "nodes"` | hour and border branch or link | `DateTime`, `region`, `tie`, `kind`, `ext_bus`, `ny_bus`, `rating_mw`, `flow_to_ny_mw` |
 | `ptdf.csv` | `price_duals` | branch | `branch`, then one column per bus number: the branch's PTDF |
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |

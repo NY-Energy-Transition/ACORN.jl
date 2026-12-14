@@ -3,14 +3,17 @@
 Usage: uv run python scripts/pockets.py [--through-neighbors] <run>/config/grid label=<results dir> [label=...]
 
 Nodes are the NY zones A-K; edges are the branches between different zones (branches.csv). An edge is cut in an hour
-when an interface it belongs to (IF_1..IF_11 in interfaceflow_mapping.csv) is at a limit (within 0.1%) or the branch
-itself is at its rating. The groups are the connected components of what remains; a group smaller than NY is a
-pocket. A group is "importing" when the net flow into it over its cut edges is positive, "exporting" when negative.
+when an interface it belongs to (IF_1..IF_13 in interfaceflow_mapping.csv, and IF_14 between PJM_East and PJM_Rest) is
+at a limit (within 0.1%) or the branch itself is at its rating. The groups are the connected components of what remains;
+a group smaller than NY is a pocket. A group is "importing" when the net flow into it over its cut edges is positive,
+"exporting" when negative.
 
-By default the branches to IESO, PJM and ISONE are left out. Under DC power flow a path through a neighbor carries a
-fixed share of any transfer between two NY zones, so it cannot route power around a binding NY interface; counting it
-as a connection hides pockets (A+B behind IF_2 in 1983 runs of a 2040 portfolio). --through-neighbors keeps those
-branches (cut when IF_IESO_corridor, IF_PJM_corridor or IF_NEISO_corridor binds), for comparison.
+By default the branches to IESO, PJM_East, PJM_Rest and ISONE are left out. Under DC power flow a path through a
+neighbor carries a fixed share of any transfer between two NY zones, so it cannot route power around a binding NY
+interface; counting it as a connection hides pockets (A+B behind IF_2 in 1983 runs of a 2040 portfolio).
+--through-neighbors keeps those branches (cut when IF_IESO_corridor, IF_PJM_corridor or IF_NEISO_corridor binds) and
+those between PJM_East and PJM_Rest (cut when IF_14 binds), for comparison. Results from before PJM was split, with the
+area PJM, also work.
 
 This tests which limits bind, not prices: two zones on opposite sides of a cut need not have different LMPs. With
 price_duals on, scripts/nodal_prices.py gives the prices to check against.
@@ -27,8 +30,9 @@ from pathlib import Path
 import pandas as pd
 
 NY = list("ABCDEFGHIJK")
-AREAS = ["IESO", "PJM", "ISONE"]
-AREA_OF_CORRIDOR = {"IF_IESO_corridor": "IESO", "IF_PJM_corridor": "PJM", "IF_NEISO_corridor": "ISONE"}
+AREAS = ["IESO", "PJM_East", "PJM_Rest", "PJM", "ISONE"]     # PJM: results from before PJM was split
+AREAS_OF_CORRIDOR = {"IF_IESO_corridor": {"IESO"}, "IF_PJM_corridor": {"PJM_East", "PJM_Rest", "PJM"},
+                     "IF_NEISO_corridor": {"ISONE"}}
 TOL = 0.999
 
 
@@ -73,8 +77,8 @@ def main(argv):
         member = {}
         for r in br.itertuples():
             m = set(iface_of.get(bus_pair(r.branch), set()))
-            for c, area in AREA_OF_CORRIDOR.items():
-                if area in (r.from_zone, r.to_zone):
+            for c, areas in AREAS_OF_CORRIDOR.items():
+                if (r.from_zone in areas) != (r.to_zone in areas):     # a border branch, not one inside PJM
                     m.add(c)
             member[r.branch] = m
         if n == 0:
@@ -91,7 +95,7 @@ def main(argv):
         flows = pd.read_csv(d / "branch_flows.csv", index_col=0)
         rated = br[br.rating_mw.notna()]
         shed = pd.read_csv(d / "unserved_by_zone.csv", index_col=0)
-        shed = shed.drop(columns=["ISONE", "PJM", "IESO"], errors="ignore")   # neighbors "nodes": New York's only
+        shed = shed.drop(columns=AREAS, errors="ignore")   # neighbors "nodes": New York's only
         shed_hours = set(shed.index[shed.sum(axis=1) > 1e-6])
 
         pattern, pockets, during = Counter(), Counter(), Counter()

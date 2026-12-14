@@ -21,7 +21,8 @@ a sequence of optimization problems that minimize operating cost, each looking `
   rating of their own; flows inside the state are limited by 13 interfaces (`IF_1` to `IF_13`), described below. With
   the neighbors as Sources (the default), the network ends at New York's border buses: the ISO-NE, PJM and IESO buses
   and the branches to them are not built (`external_buses`). Where they are built, the border branches to each neighbor
-  except HQ also form an import corridor (`IF_<area>_corridor`), limited to the sum of that neighbor's tie limits.
+  except HQ also form an import corridor (`IF_<area>_corridor`), limited to the sum of that neighbor's tie limits, and
+  `IF_14` limits the flow between PJM's two regions, PJM_East and PJM_Rest.
 - Neighboring systems: PJM, NEISO, IESO and HQ, each a `Source` that imports and exports up to its tie limits, at the
   prices set in `simulation.json`. With the option `neighbors: "nodes"`, NEISO, PJM and IESO are instead load and
   generators on their external buses, joined to New York by the border branches and the links in `hvdc_config.csv`.
@@ -194,7 +195,11 @@ nygrid2sienna's for 2040 and later (`Data/clcpa2040/config`: the 2040 limits on 
 the zonal interfaces from A-B to I-K and `IF_12`, E-F and E-G together. A limit of -9999 leaves that direction
 unlimited. nygrid2sienna's interfaces 13 to 15, its ties to ISO-NE, IESO and PJM, are left out: the ties' limits are
 the Sources' (`tie_limits`). `IF_13` is ACORN's own: the branch from Long Island to New York City (79-82), which
-nygrid2sienna's network lacks, limited to 175 MW each way.
+nygrid2sienna's network lacks, limited to 175 MW each way. `IF_14` (`PJM_East-PJM_Rest`) is outside New York: the six
+branches between the external buses of PJM_East (124, 125) and PJM_Rest (132, 134, 138), the zones of GenX's two PJM
+regions in `bus_config.csv`, limited to GenX's line between them, 10,778 MW each way in `test_run` (9,980 MW existing
+plus the 798 MW GenX's least-cost solution builds). It is built only with the external buses, and its limits stay
+static.
 
 `runs/test_run/simulation.json` sets `sim_years` to 1982 through 2018, but the repository's series cover 1983 only.
 To run `test_run`, set `RUN_NAME="test_run"` in `config.env` and change `sim_years` to `1983`.
@@ -304,7 +309,7 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `export_price`: what an export earns, in $/MWh (default 0.01, so the model exports only output it cannot use in NY).
   The run warns if it is above the cheapest import price, because the model could then import power and export it
   again for a profit, to the same neighbor or another, up to the tie limits and transmission limits.
-- `internal_interface_slack`: `false` makes `IF_1` to `IF_13` hard limits; the import corridors keep their slack.
+- `internal_interface_slack`: `false` makes `IF_1` to `IF_14` hard limits; the import corridors keep their slack.
   Default `true`.
 - `interface_penalty`: the cost of interface slack, in $/MWh. Without it, `load_shed_penalty` is applied to a per-unit
   slack, so an overload costs `load_shed_penalty / base_power` $/MWh (50 $/MWh in `test_run`).
@@ -372,11 +377,11 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
 - `price_duals`: `true` records balance, branch and interface duals and writes `ptdf.csv` and
   `interface_branches.csv`; `scripts/nodal_prices.py` turns them into hourly nodal and zonal prices. Default `false`.
-- `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM and IESO as load and generators on
-  their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv` series, builds the
-  links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv` as Sources.
-  Only New York's load, wind and solar set the reserve requirements, and only New York's units provide reserves. It
-  needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
+- `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM (as PJM_East and PJM_Rest) and IESO as
+  load and generators on their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv`
+  series, builds the links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv`
+  as Sources. Only New York's load, wind and solar set the reserve requirements, and only New York's units provide
+  reserves. It needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
   `docs/neighbors.md` describes the inputs and outputs.
 - `external_buses`: `false` (default) or `true`, for `neighbors: "sources"`; `"nodes"` always builds the external
   buses. `true` builds the ISO-NE, PJM and IESO buses, the branches to them and the corridors, as britols/sienna_ny

@@ -1,5 +1,5 @@
-# The "neighbors": "nodes" option (docs/neighbors.md): ISO-NE, PJM and IESO as load and generators on their external
-# buses instead of Sources on New York's buses. Hydro-Québec stays a Source.
+# The "neighbors": "nodes" option (docs/neighbors.md): ISO-NE, PJM (as PJM_East and PJM_Rest) and IESO as load and
+# generators on their external buses instead of Sources on New York's buses. Hydro-Québec stays a Source.
 #
 # Inputs, in <RUN_DIR>/config/neighbors/:
 #   loads.csv             region, bus_id, share (each region's shares sum to 1)
@@ -14,7 +14,22 @@
 # neighbor_wind_<year>.csv, neighbor_solar_<year>.csv and neighbor_hydro_<year>.csv (capacity factors, one column per
 # Name). A capacity-factor file is read only when its table has units.
 
-const NEIGHBOR_REGIONS = ("ISONE", "PJM", "IESO")
+# The neighbor regions, each a zone of bus_config.csv: ISO-NE, GenX's PJM_East (buses 124 and 125) and PJM_Rest (132,
+# 134 and 138), and IESO.
+const NEIGHBOR_REGIONS = ("ISONE", "PJM_East", "PJM_Rest", "IESO")
+
+"""
+    check_neighbor_zones(df_bus)
+
+Stop if bus_config.csv still has the zone PJM, which runs written before PJM was split between PJM_East and PJM_Rest
+use: its buses would otherwise be taken for New York's.
+"""
+function check_neighbor_zones(df_bus)
+    old = Int.(df_bus.busIdx[string.(df_bus.zone) .== "PJM"])
+    isempty(old) || error("bus_config.csv puts buses $(join(old, ", ")) in zone PJM, which is now split: buses 124 " *
+                          "and 125 are PJM_East, and 132, 134 and 138 PJM_Rest (docs/neighbors.md)")
+    return
+end
 
 function _neighbor_table(dir, file, cols; required=true)
     path = joinpath(dir, file)
@@ -235,6 +250,18 @@ function _neighbor_ties(sys, regions)
     return rows
 end
 
+# Each branch and link between two neighbor regions (PJM_East's and PJM_Rest's buses), as name => (from-bus region,
+# to-bus region).
+function _between_regions(sys, regions)
+    area(b) = PSY.get_name(PSY.get_area(b))
+    out = Dict{String, Tuple{String, String}}()
+    for T in (PSY.Line, PSY.Transformer2W, PSY.TwoTerminalGenericHVDCLine), br in PSY.get_components(T, sys)
+        fa, ta = area(PSY.get_arc(br).from), area(PSY.get_arc(br).to)
+        (fa in regions && ta in regions && fa != ta) && (out[PSY.get_name(br)] = (fa, ta))
+    end
+    return out
+end
+
 """
     report_neighbor_placement(ptdf, sys, nb)
 
@@ -273,25 +300,30 @@ function report_neighbor_placement(ptdf, sys, nb)
     return
 end
 
-# The `interface` column of external_interconnects.csv names each neighbor's Sources: NEISO is ISO-NE's.
-const SOURCE_REGION = Dict("NEISO" => "ISONE", "PJM" => "PJM", "IESO" => "IESO")
+# The `interface` column of external_interconnects.csv names each neighbor's Sources: NEISO is ISO-NE's. `name` labels
+# the neighbor's tie interfaces (Ties_<name>_AC), and `regions` are the regions its border branches and links reach:
+# PJM's reach PJM_East (75-124, Neptune, HTP and VFT) and PJM_Rest (66-134 and 67-138).
+const SOURCE_REGIONS = Dict("NEISO" => (name="ISONE", regions=("ISONE",)),
+                            "PJM" => (name="PJM", regions=("PJM_East", "PJM_Rest")),
+                            "IESO" => (name="IESO", regions=("IESO",)))
 
 """
-    into_new_york(sys, branches, region)
+    into_new_york(sys, branches, regions)
 
-The direction of each border branch in `branches` (names) that counts its flow into New York from `region` as
-positive: 1.0 for a branch whose from-bus is in `region`, -1.0 for one whose to-bus is. For a TransmissionInterface's
-`direction_mapping`, so that its upper limit is on imports and its lower limit on exports.
+The direction of each border branch in `branches` (names) that counts its flow into New York from the regions
+`regions` as positive: 1.0 for a branch whose from-bus is in one of them, -1.0 for one whose to-bus is. For a
+TransmissionInterface's `direction_mapping`, so that its upper limit is on imports and its lower limit on exports.
 """
-function into_new_york(sys, branches, region)
+function into_new_york(sys, branches, regions)
     area(b) = PSY.get_name(PSY.get_area(b))
     dirs = Dict{String, Float64}()
     for b in branches
         br = PSY.get_component(PSY.ACBranch, sys, b)
         br === nothing && error("external_interconnects.csv: border branch $b is not in the system")
         fa, ta = area(PSY.get_arc(br).from), area(PSY.get_arc(br).to)
-        (fa == region) != (ta == region) || error("border branch $b does not join $region and New York")
-        dirs[b] = fa == region ? 1.0 : -1.0
+        (fa in regions) != (ta in regions) ||
+            error("border branch $b does not join $(join(regions, " or ")) and New York")
+        dirs[b] = fa in regions ? 1.0 : -1.0
     end
     return dirs
 end
@@ -301,11 +333,12 @@ end
 
 With neighbors "nodes" and tie_limits "hourly", hold the flows between New York and ISO-NE, PJM and IESO within the
 hourly caps in `caps` (tie_limits_<year>.csv, MW columns <Source>_import and <Source>_export), which the Sources of
-external_interconnects.csv (`df_ext`) have in a "sources" run. For each region, one TransmissionInterface
-`Ties_<region>_AC` holds the flow into New York over the border branches of its Sources with `border_branches`
-within the sum of their caps, and one interface per Source without border branches (an HVDC Source) holds the links
-between that Source's bus and the region (`Ties_<Source name>`, for example `Ties_PJM_HTP_VFT` for HTP and VFT) within
-its caps. Positive flow is into New York. Each interface's static limits are its Sources' static caps, and its hourly
+external_interconnects.csv (`df_ext`) have in a "sources" run. For each neighbor, one TransmissionInterface
+`Ties_<neighbor>_AC` (ISONE, PJM or IESO, `SOURCE_REGIONS`) holds the flow into New York over the border branches of
+its Sources with `border_branches` within the sum of their caps, and one interface per Source without border branches
+(an HVDC Source) holds the links between that Source's bus and the neighbor's regions (`Ties_<Source name>`, for
+example `Ties_PJM_HTP_VFT` for HTP and VFT) within its caps. `Ties_PJM_AC` spans PJM_East's and PJM_Rest's border
+branches, with the caps of PJM's three Sources summed, as before PJM was split. Positive flow is into New York. Each interface's static limits are its Sources' static caps, and its hourly
 limits are attached as fractions of them (VariableMaxInterfaceFlow); a violation takes a slack at `penalty`, as the
 corridors' do. Returns each interface's hourly limits in MW, name => (lb, ub).
 
@@ -320,25 +353,26 @@ function add_tie_caps!(sys, df_ext, caps, penalty)
     has_branches(r) = !ismissing(r.border_branches) && !isempty(strip(string(r.border_branches)))
     source(r) = "Source_$(r.name)_$(r.bus_id)"
     groups = []
-    for (iface, region) in sort(collect(SOURCE_REGION); by=last)
+    for (iface, src) in sort(collect(SOURCE_REGIONS); by=x -> last(x).name)
         rows = filter(r -> string(r.interface) == iface, df_ext)
         nrow(rows) == 0 && continue
         ac = filter(has_branches, rows)
         nrow(ac) == 0 && error("external_interconnects.csv has no $iface Source with border branches")
         branches = unique(vcat([strip.(split(string(r.border_branches), ",")) for r in eachrow(ac)]...))
-        dirs = into_new_york(sys, branches, region)
-        push!(groups, (name="Ties_$(region)_AC", rows=ac, dirs=dirs, links=Pair{String, Float64}[]))
+        dirs = into_new_york(sys, branches, src.regions)
+        push!(groups, (name="Ties_$(src.name)_AC", rows=ac, dirs=dirs, links=Pair{String, Float64}[]))
         for r in eachrow(filter(!has_branches, rows))
             ls = Pair{String, Float64}[]
             for l in links
                 f, t = PSY.get_arc(l).from, PSY.get_arc(l).to
-                if PSY.get_number(t) == r.bus_id && area(f) == region
+                if PSY.get_number(t) == r.bus_id && area(f) in src.regions
                     push!(ls, PSY.get_name(l) => 1.0)
-                elseif PSY.get_number(f) == r.bus_id && area(t) == region
+                elseif PSY.get_number(f) == r.bus_id && area(t) in src.regions
                     push!(ls, PSY.get_name(l) => -1.0)
                 end
             end
-            isempty(ls) && error("no link in hvdc_config.csv joins bus $(r.bus_id) and $region for $(source(r))")
+            isempty(ls) && error("no link in hvdc_config.csv joins bus $(r.bus_id) and $(join(src.regions, " or ")) " *
+                                 "for $(source(r))")
             push!(groups, (name="Ties_$(r.name)", rows=DataFrame(r), dirs=Dict(first(keys(dirs)) => 0.0), links=ls))
         end
     end
@@ -379,9 +413,10 @@ Write the neighbors' outputs for the simulated hours (MW), with `nb` from `build
 - `neighbor_ties.csv`: hourly flow into New York on each border branch and link, with its region, kind (branch or
   link), external and New York buses, and rating;
 - `neighbors.csv`: per region and hour, load, generation by technology (thermal, wind, solar, hydro), storage
-  discharge and charge, shedding (the region's Shed_<bus> units) and net export to New York (the sum of its ties'
-  flows into New York). Each row balances: thermal + wind + solar + hydro + storage_discharge - storage_charge + shed
-  = load + net_export_to_ny.
+  discharge and charge, shedding (the region's Shed_<bus> units), net export to New York (the sum of its ties' flows
+  into New York) and net export to the other neighbor regions (the flow out of the region on the branches between
+  its buses and theirs, such as PJM_East's to PJM_Rest). Each row balances: thermal + wind + solar + hydro +
+  storage_discharge - storage_charge + shed = load + net_export_to_ny + net_export_to_neighbors.
 """
 function export_neighbors(res, sys, path; nb, shed_units=nothing)
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
@@ -402,13 +437,19 @@ function export_neighbors(res, sys, path; nb, shed_units=nothing)
     times = sort(unique(flows.DateTime))
     pos = Dict(t => i for (i, t) in enumerate(times))
     cols = ["load_mw", "thermal_mw", "wind_mw", "solar_mw", "hydro_mw", "storage_discharge_mw", "storage_charge_mw",
-            "shed_mw", "net_export_to_ny_mw"]
+            "shed_mw", "net_export_to_ny_mw", "net_export_to_neighbors_mw"]
     acc = Dict(r => Dict(c => zeros(length(times)) for c in cols) for r in regions)
     for (b, series) in nb.bus_load, (i, t) in enumerate(times)
         acc[nb.bus_zone[b]]["load_mw"][i] += series[_hour_index(t)]
     end
     for r in eachrow(out)
         acc[r.region]["net_export_to_ny_mw"][pos[r.DateTime]] += r.flow_to_ny_mw
+    end
+    between = _between_regions(sys, regions)
+    for r in eachrow(filter(r -> haskey(between, r.name) && haskey(pos, r.DateTime), flows))
+        from, to = between[r.name]                 # flow is positive from the branch's from-bus to its to-bus
+        acc[from]["net_export_to_neighbors_mw"][pos[r.DateTime]] += r.value
+        acc[to]["net_export_to_neighbors_mw"][pos[r.DateTime]] -= r.value
     end
     unit = Dict(r.unit => r for r in eachrow(nb.units))
     for (key, col) in (("ActivePowerVariable__ThermalStandard", nothing),
@@ -437,11 +478,13 @@ function export_neighbors(res, sys, path; nb, shed_units=nothing)
     CSV.write(joinpath(path, "neighbors.csv"), table)
 
     residual = table.thermal_mw .+ table.wind_mw .+ table.solar_mw .+ table.hydro_mw .+ table.storage_discharge_mw .-
-               table.storage_charge_mw .+ table.shed_mw .- table.load_mw .- table.net_export_to_ny_mw
+               table.storage_charge_mw .+ table.shed_mw .- table.load_mw .- table.net_export_to_ny_mw .-
+               table.net_export_to_neighbors_mw
     parts = String[]
     for r in regions
         g = table[table.region .== r, :]
-        push!(parts, "$(r) net export to NY $(round(sum(g.net_export_to_ny_mw); digits=0)) MWh, shed " *
+        push!(parts, "$(r) net export to NY $(round(sum(g.net_export_to_ny_mw); digits=0)) MWh, to the other " *
+                     "neighbors $(round(sum(g.net_export_to_neighbors_mw); digits=0)) MWh, shed " *
                      "$(round(sum(g.shed_mw); digits=1)) MWh")
     end
     println("Neighbor outputs in $(path): " * join(parts, "; ") *
