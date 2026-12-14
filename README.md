@@ -196,10 +196,10 @@ the zonal interfaces from A-B to I-K and `IF_12`, E-F and E-G together. A limit 
 unlimited. nygrid2sienna's interfaces 13 to 15, its ties to ISO-NE, IESO and PJM, are left out: the ties' limits are
 the Sources' (`tie_limits`). `IF_13` is ACORN's own: the branch from Long Island to New York City (79-82), which
 nygrid2sienna's network lacks, limited to 175 MW each way. `IF_14` (`PJM_East-PJM_Rest`) is outside New York: the six
-branches between the external buses of PJM_East (124, 125) and PJM_Rest (132, 134, 138), the zones of GenX's two PJM
-regions in `bus_config.csv`, limited to GenX's line between them, 10,778 MW each way in `test_run` (9,980 MW existing
-plus the 798 MW GenX's least-cost solution builds). It is built only with the external buses, and its limits stay
-static.
+branches between the external buses of PJM_East (124, 125) and PJM_Rest (132, 134, 138), limited to GenX's line
+between the two regions, 10,778 MW each way in `test_run` (9,980 MW existing plus the 798 MW that GenX's least-cost
+solution builds). PJM_East and PJM_Rest are zones of `bus_config.csv`. `IF_14` is built only with the external buses,
+and its limits stay static with `transmission_ratings: "dynamic"`.
 
 `runs/test_run/simulation.json` sets `sim_years` to 1982 through 2018, but the repository's series cover 1983 only.
 To run `test_run`, set `RUN_NAME="test_run"` in `config.env` and change `sim_years` to `1983`.

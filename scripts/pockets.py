@@ -12,8 +12,8 @@ By default the branches to IESO, PJM_East, PJM_Rest and ISONE are left out. Unde
 neighbor carries a fixed share of any transfer between two NY zones, so it cannot route power around a binding NY
 interface; counting it as a connection hides pockets (A+B behind IF_2 in 1983 runs of a 2040 portfolio).
 --through-neighbors keeps those branches (cut when IF_IESO_corridor, IF_PJM_corridor or IF_NEISO_corridor binds) and
-those between PJM_East and PJM_Rest (cut when IF_14 binds), for comparison. Results from before PJM was split, with the
-area PJM, also work.
+those between PJM_East and PJM_Rest (cut when IF_14 binds), for comparison. The script also reads results from before
+PJM was split, whose area is PJM.
 
 This tests which limits bind, not prices: two zones on opposite sides of a cut need not have different LMPs. With
 price_duals on, scripts/nodal_prices.py gives the prices to check against.
