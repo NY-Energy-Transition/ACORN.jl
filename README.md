@@ -27,7 +27,9 @@ a sequence of optimization problems that minimize operating cost, each looking `
   generators on their external buses, joined to New York by the border branches and the links in `hvdc_config.csv`.
 - Supply: fossil-fuel units (priced with weekly fuel prices), nuclear and hydrogen units (all three are ThermalStandard
   units in the model), hydro, wind, solar, storage and pumped storage, from the run's `config/gen/` tables.
-- Load: four components (baseline, residential, commercial and EV) by zone, spread over the buses.
+- Load: four components (baseline, residential, commercial and EV) by zone, spread over the buses. By default, part of
+  the EV and residential load can be served up to 6 hours (EV) or 4 hours (residential) earlier or later
+  (`flexible_demand`).
 - Weather: the climate scenario and weather year set the load and renewable series and, as an option, hourly ratings
   of the interfaces and border lines.
 - Outputs: dispatch, flows on branches, interfaces and ties, unserved energy by zone, curtailment and CO2 emissions.
@@ -286,8 +288,9 @@ add MbedTLS_jll
 
 The remaining keys are optional, and each has the default given below. With every key at its default, the model is
 britols/sienna_ny's, except for the storage options (`storage_discharge_cost` and `storage_reservation`), the network
-(`external_buses`) and the cost of wind and solar, which is 0 $/MWh as in NYgrid (britols/sienna_ny's 1 $/MWh counts
-as a value of their output, which made wasting energy pay). `src/network_options.jl` describes the network options.
+(`external_buses`), flexible demand (`flexible_demand`) and the cost of wind and solar, which is 0 $/MWh as in NYgrid
+(britols/sienna_ny's 1 $/MWh counts as a value of their output, which made wasting energy pay).
+`src/network_options.jl` describes the network options.
 
 - `transmission_ratings`: `"static"` (default) or `"dynamic"`. `"dynamic"` scales the limits of the internal
   interfaces and the ratings of the lines that have their own rating (three border lines) by hourly ratios in
@@ -334,6 +337,36 @@ as a value of their output, which made wasting energy pay). `src/network_options
   each period's hours and energy, `EnergyVariable__HydroReservoir.csv` the reservoirs' levels (MWh) and
   `WaterSpillageVariable__HydroReservoir.csv` their spills (per unit of the 100 MW base). Default `false`: every large
   hydro unit is limited hour by hour by its series.
+- `flexible_demand`: the part of the EV (`ev`) and residential (`res`) load that the model can serve earlier or later
+  than its series gives, as in GenX's flexible demand. The `res` component is the load that residential heat pumps add
+  (ResStock), so it takes NYSERDA's figures for residential heating. With the default values:
+
+  ```json
+  "flexible_demand": {
+    "ev":  {"fraction": 0.20, "max_advance_hours": 6, "max_delay_hours": 6},
+    "res": {"fraction": 0.10, "max_advance_hours": 4, "max_delay_hours": 4}
+  }
+  ```
+
+  At each load bus, the flexible load of a component in each hour is `fraction` times the component's part of the bus's
+  load (before distributed PV and small hydro are subtracted). The model can defer it by up to `max_delay_hours` hours
+  or serve it up to `max_advance_hours` hours early, with no loss of energy. The load a component adds at a bus in any
+  hour is at most its largest flexible load there over the year, and the components at a bus together take out at most
+  the bus's load net of distributed PV and small hydro, so that no bus's load goes below 0. A `fraction` of 0 turns a
+  component off; the windows are whole numbers of hours shorter than `horizon`. Without the `flexible_demand` key, and
+  for any component or field it leaves out, the model uses the values above: NYSERDA's for 2040 in its Current Policy
+  case, as the GenX team passed them on. NYSERDA gives the same values for 2050. Flexible demand is therefore on unless
+  `simulation.json` sets both fractions to 0. For 2030 and 2035 NYSERDA gives EV charging 0.125 with 6-hour windows and
+  residential heating "0.033%" with 4-hour windows. As written that is a fraction of 0.00033; if the percent sign is a
+  slip, it is 0.033. Within a step, the windows are cut at the end of the horizon, so no load is still owed, or served
+  early, at the horizon's end. Load still owed at the end of a step's interval must be added within `max_delay_hours`
+  hours of the next step's start, and load served early must be taken out within `max_advance_hours` hours. Load
+  deferred late in an interval, whose window reaches past the interval's end, can therefore be added up to
+  `max_delay_hours` - 1 hours later than its window allows; load served early can be taken out up to
+  `max_advance_hours` - 1 hours later. Each MWh taken out of its hour, whether it is served later or was served earlier,
+  costs 0.01 $/MWh (`FLEX_SHIFT_COST`), so that the model does not move load between hours of equal cost.
+  `src/flexible_demand.jl` gives the formulation; `flexible_demand.csv` in the results lists the flexible devices, one
+  per load bus and component, with the energy each shifted.
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
@@ -393,10 +426,11 @@ has written all its outputs. `docs/outputs.md` describes the layout and every fi
 Besides `results.nc` (PowerSimulations' tables) and `optimizer_stats.csv`, each year's results folder holds
 `branches.csv`, `branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`,
 `unserved_by_bus.csv`, `unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
-`curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, and `shed_units.csv` when `zonal_shedding` is
-true. With `neighbors: "nodes"`, it also holds `neighbors.csv`, `neighbor_ties.csv` and `unserved_summary_neighbors.csv`
-(see `docs/neighbors.md`). The docstrings of `export_network_flows` and `export_curtailment` in `src/post_process.jl`
-describe every file except `shed_units.csv` and `timing.json`.
+`curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, `shed_units.csv` when `zonal_shedding` is
+true, and `flexible_demand.csv` when flexible demand is on. With `neighbors: "nodes"`, it also holds `neighbors.csv`,
+`neighbor_ties.csv` and `unserved_summary_neighbors.csv` (see `docs/neighbors.md`). The docstrings of
+`export_network_flows` and `export_curtailment` in `src/post_process.jl` and of `export_flexible_demand` in
+`src/flexible_demand.jl` describe every file except `shed_units.csv` and `timing.json`.
 
 Curtailment is available energy that the model did not use. For wind, utility-scale solar and large hydro, available
 energy is the hourly capacity factor times Pmax, and curtailment is that minus dispatch. Distributed solar and small
