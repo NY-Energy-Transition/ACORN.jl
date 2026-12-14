@@ -35,10 +35,11 @@ on the cluster or copied there.
 Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, where `<batch>` is the spec's `name`
 (for example `current_policy`), with the files of `docs/outputs.md` and these:
 
-- `results.nc`: every PowerSimulations table (variables, parameters, duals, expressions) as a (time × component)
-  array, zlib-compressed and lossless, as ACORN writes it. A full year of a 2040 portfolio (about 240 generating and
-  storage units) takes 37 MB, against 738 MB as CSV. `PACK_FLOAT32=1` keeps about 7 significant digits and halves it
-  again. `batch/pack_results.py` also packs the CSV tables of results written before results schema version 2.
+- `results.nc`: PowerSimulations' tables (variables, auxiliary variables, parameters, duals and expressions) as
+  ACORN writes them (`docs/outputs.md`), one zlib-compressed, lossless (time × component) array per table. Packed
+  from 738 MB of CSV, a full year of a 2040 portfolio (about 240 generating and storage units) took 37 MB, and
+  18 MB with `PACK_FLOAT32=1`, which keeps about 7 significant digits. `batch/pack_results.py` also packs the CSV
+  tables of results written before results schema version 2.
 - ACORN's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
   gzipped above 5 MB, with `optimizer_stats.csv`, `timing.json` and `status.json`: 16 MB for the same year.
 - `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings) and
