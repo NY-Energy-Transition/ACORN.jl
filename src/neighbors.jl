@@ -338,10 +338,10 @@ external_interconnects.csv (`df_ext`) have in a "sources" run. For each neighbor
 its Sources with `border_branches` within the sum of their caps, and one interface per Source without border branches
 (an HVDC Source) holds the links between that Source's bus and the neighbor's regions (`Ties_<Source name>`, for
 example `Ties_PJM_HTP_VFT` for HTP and VFT) within its caps. `Ties_PJM_AC` spans PJM_East's and PJM_Rest's border
-branches, within the summed caps of PJM's three Sources with border branches (at buses 66, 67 and 75). Positive flow is
-into New York. Each interface's static limits are its Sources' static caps, and its hourly limits are attached as
-fractions of them (VariableMaxInterfaceFlow); a violation takes a slack at `penalty`, as the
-corridors' do. Returns each interface's hourly limits in MW, name => (lb, ub).
+branches and holds their flow into New York within the summed caps of PJM's three Sources with border branches (at
+buses 66, 67 and 75). Positive flow is into New York. Each interface's static limits are its Sources' static caps, and
+its hourly limits are attached as fractions of them (VariableMaxInterfaceFlow); a violation takes a slack at
+`penalty`, as the corridors' do. Returns each interface's hourly limits in MW, name => (lb, ub).
 
 Under the PTDF network model, PowerSimulations 0.33.5 sums an interface's flow from its branches' PTDF flows
 (PTDFBranchFlow), which a link does not have, so the links are not contributing devices: their flows are added to the
