@@ -196,11 +196,13 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
     zf = DataFrame(DateTime=times)
     for r in eachrow(branches)
         r.from_zone == r.to_zone && continue
-        r.branch in names(flows) || continue
+        # PowerNetworkMatrices merges parallel circuits a-b and a-b~2 into one flow, "a-bdouble_circuit", counted once
+        flow_col = r.branch in names(flows) ? r.branch : r.branch * "double_circuit"
+        flow_col in names(flows) || continue
         a, b = sort([r.from_zone, r.to_zone])
         col = "$(a)->$(b)"
         sign = r.from_zone == a ? 1.0 : -1.0
-        zf[!, col] = (col in names(zf) ? zf[!, col] : zeros(nrow(zf))) .+ sign .* flows[!, r.branch]
+        zf[!, col] = (col in names(zf) ? zf[!, col] : zeros(nrow(zf))) .+ sign .* flows[!, flow_col]
     end
     # Links (built only with neighbors "nodes"), positive from their from-bus to their to-bus
     link_long = _read_long(res, "FlowActivePowerVariable__TwoTerminalGenericHVDCLine")
