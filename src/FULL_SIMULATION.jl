@@ -13,6 +13,7 @@ include(joinpath(@__DIR__, "parsing_utils.jl"))
 include(joinpath(@__DIR__, "network_options.jl"))
 include(joinpath(@__DIR__, "post_process.jl"))
 include(joinpath(@__DIR__, "neighbors.jl"))
+include(joinpath(@__DIR__, "hydro_periods.jl"))
 
 
 # Reserve requirements and the units that provide them count only the components for which `keep` is true (with
@@ -97,12 +98,14 @@ export_price         = get(config, "export_price", 0.01)
 neighbors_mode       = get(config, "neighbors", "sources")
 storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
+hydro_energy_periods = get(config, "hydro_energy_periods", false)
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
 storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
     error("storage_discharge_cost must be a non-negative number (\$/MWh)")
 storage_reservation isa Bool || error("storage_reservation must be true or false")
+hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
     @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
           "at no cost, so the storage results may show cycling that wastes energy"
@@ -372,14 +375,37 @@ hydro_ts_file = joinpath(ENV["TIMESERIES_DIR"], "hydro_$(sim_year).csv")
 hydro_ts = CSV.read(hydro_ts_file, DataFrame)
 df_hydro_large = filter(row -> !row.is_small, df_hydro)
 
+# With hydro_energy_periods, a unit with a column in hydro_periods_<YEAR>.csv has an energy per period (its series
+# times Pmax, summed over the period) and runs up to Pmax in any hour; Pmax is raised, if needed, to the unit's largest
+# period mean, so that every period's energy can be produced. Its hourly shares are set after the load is built.
+hydro_periods = hydro_energy_periods ?
+    read_hydro_periods(joinpath(ENV["TIMESERIES_DIR"], "hydro_periods_$(sim_year).csv"), string.(df_hydro_large.Name)) :
+    Dict{String, Vector{Int}}()
+hydro_cap = Dict{String, Float64}()
+hydro_energy = Dict{String, Dict{Int, Tuple{Vector{Int}, Float64}}}()
+for hy in eachrow(df_hydro_large)
+    name = string(hy.Name)
+    hydro_cap[name] = Float64(hy.Pmax)
+    haskey(hydro_periods, name) || continue
+    hydro_energy[name] = period_energy(Float64.(hydro_ts[!, Symbol(name)]), hydro_cap[name], hydro_periods[name])
+    peak = maximum(en / length(h) for (h, en) in values(hydro_energy[name]))
+    if peak > hydro_cap[name]
+        println("  $(name): Pmax raised from $(hydro_cap[name]) MW to its largest period mean, " *
+                "$(round(peak; digits=1)) MW")
+        hydro_cap[name] = peak
+    end
+end
+
 for hy in eachrow(df_hydro_large)
     bus = first(get_components(x -> PSY.get_number(x) == hy.bus_id, Bus, sys))
-    re_ts = Float64.(hydro_ts[!, Symbol(hy.Name)])
+    name = string(hy.Name)
+    periods = haskey(hydro_energy, name)
+    re_ts = periods ? ones(8760) : Float64.(hydro_ts[!, Symbol(name)])
     op_cost = HydroGenerationCost(;
         variable=FuelCurve(; value_curve=LinearCurve(3.0), fuel_cost=1.0), fixed=0.0)
     _add_hydro(sys, bus;
-        name=hy.Name, pmin=0.0, pmax=hy.Pmax, ramp_rate=hy.Pmax,
-        cost=op_cost, pm=PrimeMovers.HY, ts=re_ts)
+        name=name, pmin=0.0, pmax=hydro_cap[name], ramp_rate=hydro_cap[name],
+        cost=op_cost, pm=PrimeMovers.HY, ts=re_ts, budget=periods ? nothing : re_ts)
 end
 println("  Added $(nrow(df_hydro_large)) large hydro generators")
 
@@ -506,7 +532,7 @@ renewable_units = vcat(
     DataFrame(unit=string.(df_solar_upv.Name), type="solar_upv", zone=string.(df_solar_upv.zone),
               bus=Int.(df_solar_upv.bus_id), pmax_mw=Float64.(df_solar_upv.Pmax)),
     DataFrame(unit=string.(df_hydro_large.Name), type="hydro", zone=string.(df_hydro_large.zone),
-              bus=Int.(df_hydro_large.bus_id), pmax_mw=Float64.(df_hydro_large.Pmax)),
+              bus=Int.(df_hydro_large.bus_id), pmax_mw=[hydro_cap[string(n)] for n in df_hydro_large.Name]),
 )
 
 # --- Load (per-component bus buildup + zone-level DPV/small-hydro subtraction) ---
@@ -573,6 +599,36 @@ for (b, ts) in bus_load
     _build_load(sys, bus, "load_$(b)", max.(ts, 0.0))
 end
 println("  Added $(length(bus_load)) loads")
+
+# --- Energy periods for large hydro (hydro_energy_periods; src/hydro_periods.jl) ---
+# Each period's energy is split across its hours by peak shaving against New York's net load (load less available wind
+# and utility-scale solar), one unit after another, the largest first. The split is the unit's hydro_budget series: each
+# daily step may use, within its first day, at most that day's share, in any hours up to Pmax.
+hydro_available = Dict{String, Vector{Float64}}()
+hydro_period_table = DataFrame(unit=String[], period=Int[], hours=Int[], energy_mwh=Float64[], pmax_mw=Float64[])
+if hydro_energy_periods
+    net = sum(max.(ts, 0.0) for ts in values(bus_load))
+    for gen in eachrow(df_wind)
+        net .-= gen.Pmax .* Float64.(wind_ts[!, Symbol(gen.Name)])
+    end
+    for gen in eachrow(df_solar_upv)
+        net .-= gen.Pmax .* Float64.(upv_ts[!, Symbol(gen.Name)])
+    end
+    for name in sort(collect(keys(hydro_energy)); by=n -> -hydro_cap[n])
+        share = zeros(8760)
+        for (p, (h, en)) in sort(collect(hydro_energy[name]))
+            share[h] .= peak_shave(net[h], en, hydro_cap[name])
+            push!(hydro_period_table, (name, p, length(h), en, hydro_cap[name]))
+        end
+        net .-= share
+        hydro_available[name] = share
+        PSY.add_time_series!(sys, get_component(HydroDispatch, sys, name),
+            PSY.SingleTimeSeries("hydro_budget", TimeArray(TIMESTAMPS_2019, share ./ hydro_cap[name]),
+                                 scaling_factor_multiplier=PSY.get_max_active_power))
+    end
+    println("  Large hydro on energy periods: $(join(sort(collect(keys(hydro_energy))), ", ")) " *
+            "($(nrow(hydro_period_table)) periods)")
+end
 
 # --- Neighbors as load and generators at their external buses ---
 neighbors = nothing
@@ -719,7 +775,10 @@ set_device_model!(template_uc, DeviceModel(Transformer2W, StaticBranch; duals=br
 set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_duals))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
-set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
+set_device_model!(template_uc, hydro_energy_periods ?
+    DeviceModel(HydroDispatch, HydroDispatchRunOfRiverBudget;
+                attributes=Dict{String, Any}("hydro_budget_interval" => Hour(interval))) :
+    DeviceModel(HydroDispatch, HydroDispatchRunOfRiver))
 # One model per interface, so the internal interfaces and the corridors can differ in slack and formulation
 set_interface_models!(template_uc, sys; dynamic=transmission_ratings == "dynamic",
                       internal_slack=internal_slack, duals=price_duals)
@@ -806,8 +865,10 @@ if neighbors !== nothing
         @error "Writing neighbors.csv and neighbor_ties.csv failed" exception=(e, catch_backtrace())
     end
 end
-export_curtailment(results_uc, results_path; renewable_units=renewable_units, behind_meter=behind_meter)
+export_curtailment(results_uc, results_path; renewable_units=renewable_units, behind_meter=behind_meter,
+                   hydro_available=hydro_available)
 shed_units === nothing || CSV.write(joinpath(results_path, "shed_units.csv"), shed_units)
+hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.csv"), hydro_period_table)
 price_duals && write_price_inputs(ptdf, sys, results_path)
 
 open(joinpath(results_path, "timing.json"), "w") do io
@@ -824,7 +885,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
                           "neighbors" => neighbors_mode,
                           "storage_discharge_cost" => storage_discharge_cost,
-                          "storage_reservation" => storage_reservation),
+                          "storage_reservation" => storage_reservation,
+                          "hydro_energy_periods" => hydro_energy_periods),
     ), 2)
 end
 println("Timing written to $(joinpath(results_path, "timing.json"))")

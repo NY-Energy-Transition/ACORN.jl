@@ -251,6 +251,7 @@ function _add_hydro(
     cost::PSY.OperationalCost,
     pm::PSY.PrimeMovers,
     ts,
+    budget=ts,
 )
     device = PSY.HydroDispatch(
         name=name,
@@ -277,6 +278,11 @@ function _add_hydro(
             scaling_factor_multiplier=PSY.get_max_active_power,
         )
     )
+    # The energy budget of HydroDispatchRunOfRiverBudget (hydro_energy_periods), in the same units as ts. With the
+    # default, ts itself, the budget does not bind. `nothing` adds none, for a series added later.
+    budget === nothing || PSY.add_time_series!(sys, device,
+        PSY.SingleTimeSeries("hydro_budget", TimeArray(TIMESTAMPS_2019, budget),
+                             scaling_factor_multiplier=PSY.get_max_active_power))
     return device
 end
 
