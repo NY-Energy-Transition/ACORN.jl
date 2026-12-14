@@ -140,8 +140,8 @@ def test_make_ratings_end_to_end(tmp_path, monkeypatch):
     assert list(line.columns) == list(grid.derated_lines(grid.branch_table(GRID)).name)
     assert ((iface >= 0) & (iface <= 1)).all().all() and ((line >= 0) & (line <= 1)).all().all()
     assert iface.min().min() < 1.0                                     # hot afternoons derate something
-    # IF_11 has only a 22 kV member: no conductor model, so it is never derated
-    assert (iface["IF_11"] == 1.0).all()
+    # IF_13 (K-J) has only a 22 kV member: no conductor model, so it is never derated
+    assert (iface["IF_13"] == 1.0).all()
     saved = pd.read_csv(tmp_path / "interface_ratings_1983.csv", index_col=0, parse_dates=True)
     assert saved.index[0] == pd.Timestamp("2019-01-01") and saved.shape == (8760, len(members))
     for f in ("line_ratings_1983.csv", "ratings_1983_branches.csv", "ratings_1983_summary.csv"):

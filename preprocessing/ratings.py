@@ -9,7 +9,7 @@ There is no natural-convection term (IEEE 738 takes the larger of forced and nat
 sunny hours the rating falls towards 0. `min_wind` floors the wind speed for sensitivity runs.
 
 How the ratings reach the model. The reduced NYgrid network in sienna_ny has no ratings on lines inside New York
-(rating_A = 0, i.e. unlimited); flows inside NY are limited only by the 11 NYISO interfaces. So, as in
+(rating_A = 0, i.e. unlimited); flows inside NY are limited only by the interfaces. So, as in
 processclimatefactor.m, the line physics is aggregated to each interface:
     ratio_IF(t) = min(1, sum_l dynamic_l(t) / sum_l normal_l)    over the interface's member branches,
 and the interface limits are multiplied by ratio_IF. Each member is rated as a conductor of the higher of its two end
