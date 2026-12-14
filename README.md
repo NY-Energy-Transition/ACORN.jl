@@ -47,16 +47,19 @@ the repository.
   nygrid2sienna's README notes that the network does not represent the actual transmission network. For how its 2040
   renewable and load profiles were made, it points to Liu et al., "Heterogeneous Vulnerability of Zero-Carbon Power
   Grids under Climate-Technological Changes" ([arXiv:2307.15079](https://arxiv.org/abs/2307.15079)), and to the
-  scripts in [ny-clcpa2050](https://github.com/AndersonEnergyLab-Cornell/ny-clcpa2050).
+  scripts in [ny-clcpa2050](https://github.com/AndersonEnergyLab-Cornell/ny-clcpa2050). `THIRD_PARTY_NOTICES.md`
+  lists the code and data taken from nygrid2sienna and reproduces nygrid2sienna's and NYgrid's licenses.
 - The renewable and load series in `time_series/historical/` come from britols/sienna_ny; the repository does not
   document how they were made. The load model in `ny-load-model/` writes baseline, residential and commercial load
   series from NYISO's historical zonal load, NREL's ResStock and ComStock load profiles, and zonal temperatures that
   [acorn-julia](https://github.com/srikrishnan-lab/acorn-julia) computes from the TGW simulations (below); its README
   gives the commands. It has no EV component, so `load_ev_<YEAR>.csv` must come from another source.
 - The fuel prices in `time_series/fuelPriceWeekly_2023.csv` are weekly, in $/MMBtu, for natural gas (zones A to E, F
-  to I, J and K), fuel oils 2 and 6 (upstate and downstate) and coal, with 2019 dates. The repository does not
-  document their source; `src/parsing_utils.jl` assigns the columns to zones and fuels as nygrid2sienna does. The
-  hydrogen units' fuel price and heat rate are columns of `config/gen/hydrogen_config.csv`.
+  to I, J and K), fuel oils 2 and 6 (upstate and downstate) and coal, with 2019 dates. They are nygrid2sienna's
+  `Data/fuelPriceWeekly_2019.csv` with each natural gas column and the coal column set to one price for all 53 weeks
+  (3.5695 to 4.3897 $/MMBtu for natural gas, by zone group, and 2.2 for coal), whose source is not documented.
+  `src/parsing_utils.jl` assigns the columns to zones and fuels as nygrid2sienna does. The hydrogen units' fuel price
+  and heat rate are columns of `config/gen/hydrogen_config.csv`.
 - Weather-dependent transmission ratings need hourly weather from the TGW simulations, which
   `preprocessing/make_ratings.py` reads from the directory given as `--source-arg root=<TGW directory>` (one folder
   per experiment, such as `historical_1980_2019`). The climate scenario names (`historical`, `rcp45cooler`, ...) are
