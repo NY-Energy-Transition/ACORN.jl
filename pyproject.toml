@@ -9,9 +9,17 @@ dependencies = [
     "jupyter>=1.1.1",
     "matplotlib>=3.10.8",
     "numpy>=2.4.4",
+    "ny-load-model",
     "pandas>=3.0.2",
     "pyarrow>=24.0.0",
     "scipy>=1.17.1",
     "seaborn>=0.13.2",
     "xarray>=2026.4.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.uv.sources]
+ny-load-model = { path = "ny-load-model", editable = true }

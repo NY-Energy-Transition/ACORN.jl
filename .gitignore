@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS (upstream already tracks some .DS_Store files; this stops new ones)
+.DS_Store
+
+# Simulation results, logs and solver files
+runs/*/output/
+
+# A run's own series folder (TIMESERIES_DIR), written by the scripts that build the run
+runs/*/time_series/

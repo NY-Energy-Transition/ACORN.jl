@@ -1,0 +1,40 @@
+# Build the batch image (batch/Dockerfile) and push it to ghcr.io/<owner>/sienna_ny-batch, tagged with the commit and
+# "latest". Runs by hand (Actions > batch image > Run workflow) or on a tag named batch-image-*.
+# GHCR packages start private: make sienna_ny-batch public in the package settings so Hopper, Spiedie and AWS Batch
+# can pull it without credentials.
+name: batch image
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["batch-image-*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      # Image names must be lower case; the owner (NY-Energy-Transition) is not.
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sienna_ny-batch" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: batch/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: CODE_VERSION=${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
