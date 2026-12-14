@@ -272,6 +272,89 @@ function report_neighbor_placement(ptdf, sys, nb)
     return
 end
 
+# The `interface` column of external_interconnects.csv names each neighbor's Sources: NEISO is ISO-NE's.
+const SOURCE_REGION = Dict("NEISO" => "ISONE", "PJM" => "PJM", "IESO" => "IESO")
+
+"""
+    add_tie_caps!(sys, df_ext, caps, penalty)
+
+With neighbors "nodes" and tie_limits "hourly", hold the flows between New York and ISO-NE, PJM and IESO within the
+hourly caps in `caps` (tie_limits_<year>.csv, MW columns <Source>_import and <Source>_export), which the Sources of
+external_interconnects.csv (`df_ext`) have in a "sources" run. For each region, one TransmissionInterface
+`Ties_<region>_AC` holds the flow into New York over the border branches of its Sources with `border_branches`
+within the sum of their caps, and one interface per Source without border branches (an HVDC Source) holds the links
+between that Source's bus and the region (`Ties_<Source name>`, for example `Ties_PJM_HTP_VFT` for HTP and VFT) within
+its caps. Positive flow is into New York. Each interface's static limits are its Sources' static caps, and its hourly
+limits are attached as fractions of them (VariableMaxInterfaceFlow); a violation takes a slack at `penalty`, as the
+corridors' do. Returns each interface's hourly limits in MW, name => (lb, ub).
+
+A TransmissionInterface holds only AC branches (PowerSystems 5.5: `supports_services` is false for a
+TwoTerminalGenericHVDCLine), so a link interface lists one of the region's border branches with direction 0 as its
+contributing device, and the links' flows are added to its expression from `INTERFACE_LINKS` (network_options.jl).
+"""
+function add_tie_caps!(sys, df_ext, caps, penalty)
+    area(b) = PSY.get_name(PSY.get_area(b))
+    links = collect(PSY.get_components(PSY.TwoTerminalGenericHVDCLine, sys))
+    has_branches(r) = !ismissing(r.border_branches) && !isempty(strip(string(r.border_branches)))
+    source(r) = "Source_$(r.name)_$(r.bus_id)"
+    groups = []
+    for (iface, region) in sort(collect(SOURCE_REGION); by=last)
+        rows = filter(r -> string(r.interface) == iface, df_ext)
+        nrow(rows) == 0 && continue
+        ac = filter(has_branches, rows)
+        nrow(ac) == 0 && error("external_interconnects.csv has no $iface Source with border branches")
+        dirs = Dict{String, Float64}()
+        for b in unique(vcat([strip.(split(string(r.border_branches), ",")) for r in eachrow(ac)]...))
+            br = PSY.get_component(PSY.ACBranch, sys, b)
+            br === nothing && error("external_interconnects.csv: border branch $b is not in the system")
+            fa, ta = area(PSY.get_arc(br).from), area(PSY.get_arc(br).to)
+            (fa == region) != (ta == region) || error("border branch $b does not join $region and New York")
+            dirs[b] = fa == region ? 1.0 : -1.0
+        end
+        push!(groups, (name="Ties_$(region)_AC", rows=ac, dirs=dirs, links=Pair{String, Float64}[]))
+        for r in eachrow(filter(!has_branches, rows))
+            ls = Pair{String, Float64}[]
+            for l in links
+                f, t = PSY.get_arc(l).from, PSY.get_arc(l).to
+                if PSY.get_number(t) == r.bus_id && area(f) == region
+                    push!(ls, PSY.get_name(l) => 1.0)
+                elseif PSY.get_number(f) == r.bus_id && area(t) == region
+                    push!(ls, PSY.get_name(l) => -1.0)
+                end
+            end
+            isempty(ls) && error("no link in hvdc_config.csv joins bus $(r.bus_id) and $region for $(source(r))")
+            push!(groups, (name="Ties_$(r.name)", rows=DataFrame(r), dirs=Dict(first(keys(dirs)) => 0.0), links=ls))
+        end
+    end
+    bounds = Dict{String, NamedTuple{(:lb, :ub), Tuple{Vector{Float64}, Vector{Float64}}}}()
+    for g in groups
+        imp_static = sum(Float64.(g.rows.if_max_mw))
+        exp_static = -sum(Float64.(g.rows.if_min_mw))
+        imp, exp_ = zeros(nrow(caps)), zeros(nrow(caps))
+        for r in eachrow(g.rows)
+            cols = ("$(source(r))_import", "$(source(r))_export")
+            all(c -> c in names(caps), cols) || error("tie_limits file has no columns $(cols)")
+            imp .+= Float64.(caps[!, cols[1]])
+            exp_ .+= Float64.(caps[!, cols[2]])
+        end
+        (all(0.0 .<= imp .<= imp_static + 1e-6) && all(0.0 .<= exp_ .<= exp_static + 1e-6)) ||
+            error("$(g.name): hourly caps must lie within the static caps [0, $(imp_static)] and [0, $(exp_static)] MW")
+        iface = _build_interface_flow(sys; name=g.name, rating_lb=-exp_static, rating_ub=imp_static, ifdict=g.dirs)
+        PSY.set_violation_penalty!(iface, penalty)
+        ratio(x, s) = s > 0 ? x ./ s : zeros(length(x))
+        PSY.add_time_series!(sys, iface, _ts("max_active_power_flow_limit", ratio(imp, imp_static)))
+        PSY.add_time_series!(sys, iface, _ts("min_active_power_flow_limit", ratio(exp_, exp_static)))
+        isempty(g.links) || (INTERFACE_LINKS[g.name] = g.links)
+        bounds[g.name] = (lb=-exp_, ub=imp)
+        over = isempty(g.links) ? "border branches " * join(sort(collect(keys(g.dirs))), ", ") :
+                                  "links " * join(first.(g.links), ", ")
+        println("  $(g.name) over $(over): import cap mean $(round(sum(imp) / length(imp); digits=1)) of " *
+                "$(imp_static) MW, export cap mean $(round(sum(exp_) / length(exp_); digits=1)) of $(exp_static) MW " *
+                "($(join(source.(eachrow(g.rows)), ", ")))")
+    end
+    return bounds
+end
+
 """
     export_neighbors(res, sys, path; nb, shed_units=nothing)
 
