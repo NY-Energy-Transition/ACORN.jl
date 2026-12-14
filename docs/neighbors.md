@@ -15,7 +15,7 @@ which import up to `if_max_mw` at the price `interconnect_prices[interface]` and
 | Source | NY bus (zone) | Limits (MW) | Border branches listed |
 |---|---|---|---|
 | NEISO | 37 (F) | -1400 to 1400 | 29-37, 35-73 |
-| IESO | 54 (A) | -1950 to 1600 | 48-100, 54-102, 54-103 |
+| IESO | 54 (A) | -1600 to 1950 | 48-100, 54-102, 54-103 |
 | PJM | 66, 67 (C); 75 (G) | -315 to 315, -660 to 660, -2000 to 2000 | 66-134, 67-138, 75-124 |
 | HQ_D, HQ_J | 48 (D), 81 (J) | -1250 to 1250 each | none |
 | NEISO_HVDC, PJM_HVDC_Neptune, PJM_HTP_VFT | 80 (K), 79 (K), 81 (J) | -530 to 530, -660 to 660, -1320 to 1320 | none |
@@ -42,13 +42,13 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
 - Sources: only the rows of `external_interconnects.csv` whose `interface` is `HQ`. With `tie_limits: "hourly"`, the
   HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run.
 - Corridors: as with `"sources"`, from every row of `external_interconnects.csv` that lists border branches, so
-  `IF_NEISO_corridor` (-1400 to 1400 MW over 29-37 and 35-73), `IF_IESO_corridor` (-1950 to 1600 MW over 48-100,
+  `IF_NEISO_corridor` (-1400 to 1400 MW over 29-37 and 35-73), `IF_IESO_corridor` (-1600 to 1950 MW over 48-100,
   54-102 and 54-103) and `IF_PJM_corridor` (-2975 to 2975 MW over 66-134, 67-138 and 75-124). The links are not in
-  them. A corridor counts each branch's flow from its from-bus to its to-bus. `IF_NEISO_corridor` limits imports and
-  exports to 1400 MW each. IESO's branches start in New York, so `IF_IESO_corridor` limits exports to IESO to 1600 MW
-  and imports from IESO to 1950 MW, which is above the sum of its branches' ratings (1750 MW); the IESO Source's limits
-  are the other way round (imports up to 1600 MW, exports up to 1950 MW). The PJM corridor's limits equal the sum of
-  its branches' ratings (315 + 660 + 2000 MW), so it never binds.
+  them. A corridor counts each branch's flow into New York, whichever end of the branch is in New York, so its upper
+  limit is on imports and its lower limit on exports, as for the Sources. `IF_NEISO_corridor` limits imports and
+  exports to 1400 MW each. `IF_IESO_corridor` limits imports from IESO to 1950 MW, which is above the sum of its
+  branches' ratings (1750 MW), and exports to IESO to 1600 MW. The PJM corridor's limits equal the sum of its
+  branches' ratings (315 + 660 + 2000 MW), so it never binds.
 - Links: each row of `hvdc_config.csv` with a nonzero `status` becomes a lossless `TwoTerminalGenericHVDCLine` (device
   model `HVDCTwoTerminalLossless`) from `from_bus` (external) to `to_bus` (New York), with its flow between `Pmin` and
   `Pmax`: NPX1385CSC 21-80 at ±530 MW, Neptune 124-79, HTP 125-81 and VFT 125-81 at ±660 MW each.
