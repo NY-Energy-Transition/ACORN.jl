@@ -9,7 +9,7 @@ platforms; only the launcher differs.
 | spec | `examples/*.toml` | runs, variants (option or series changes, solver), climates, years |
 | manifest | `manifest.py` | expands a spec into one CSV row per job; the row number is the array index |
 | job | `job.py` | stages one job's inputs to node-local scratch, runs the year, packs and stores the results |
-| pack | `pack_results.py` | PowerSimulations' tables into one NetCDF file; ACORN's own outputs stay CSV |
+| pack | `pack_results.py` | copies the results, gzips large CSVs, and can store `results.nc` as float32 |
 | status | `collect.py` | done, failed and missing jobs, the indices to resubmit, a table of summaries |
 | image | `Dockerfile`, `.github/workflows/batch-image.yml` | Julia 1.12.6 with the Manifest precompiled, plus Python |
 | SLURM | `slurm/submit.sh`, `slurm/job.sbatch`, `sites/*.env` | array jobs on Hopper or Spiedie |
@@ -35,11 +35,13 @@ on the cluster or copied there.
 Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, where `<batch>` is the spec's `name`
 (for example `current_policy`), with the files of `docs/outputs.md` and these:
 
-- `results.nc`: PowerSimulations' tables (variables, auxiliary variables, parameters, duals and expressions) as
-  ACORN writes them (`docs/outputs.md`), one zlib-compressed, lossless (time × component) array per table. Packed
-  from 738 MB of CSV, a full year of a 2040 portfolio (about 240 generating and storage units) took 37 MB, and
-  18 MB with `PACK_FLOAT32=1`, which keeps about 7 significant digits. `batch/pack_results.py` also packs the CSV
-  tables of results written before results schema version 2.
+- `zonal.nc`: the hourly results by zone (`docs/outputs.md`), in every job.
+- `results.nc`, only for a job whose options set `results_detail` to `"full"`: PowerSimulations' tables (variables,
+  auxiliary variables, parameters, duals and expressions) as ACORN writes them (`docs/outputs.md`), one
+  zlib-compressed, lossless (time × component) array per table. Packed from 738 MB of CSV, a full year of a 2040
+  portfolio (about 240 generating and storage units) took 37 MB, and 18 MB with `PACK_FLOAT32=1`, which keeps about 7
+  significant digits. `batch/pack_results.py` also packs the CSV tables of results written before results schema
+  version 2.
 - ACORN's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
   gzipped above 5 MB, with `optimizer_stats.csv`, `timing.json` and `status.json`: 16 MB for the same year.
 - `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings, and Julia's peak
@@ -52,7 +54,9 @@ Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, w
 
 ```python
 import xarray as xr
-ds = xr.open_dataset("results.nc")
+ds = xr.open_dataset("zonal.nc")
+ds["generation_mw"].sel(zone="J").to_pandas()                    # time x type
+ds = xr.open_dataset("results.nc")                               # results_detail "full"
 ds["ActivePowerVariable__ThermalStandard_UC"].to_pandas()        # time x component
 ```
 
