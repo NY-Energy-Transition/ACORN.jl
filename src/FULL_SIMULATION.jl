@@ -95,9 +95,17 @@ max_steps            = get(config, "max_steps", nothing)
 price_duals          = get(config, "price_duals", false)
 export_price         = get(config, "export_price", 0.01)
 neighbors_mode       = get(config, "neighbors", "sources")
+storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
+storage_reservation  = get(config, "storage_reservation", false)
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
+storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
+    error("storage_discharge_cost must be a non-negative number (\$/MWh)")
+storage_reservation isa Bool || error("storage_reservation must be true or false")
+!storage_reservation && storage_discharge_cost == 0 &&
+    @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
+          "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
@@ -428,12 +436,15 @@ thermal_units = vcat(
               heat_rate=Float64.(df_hydrogen.hydrogen_heat_rate), no_load=zeros(nrow(df_hydrogen))),
 )
 
-# Storage (capacity is static; no time series)
+# Storage (capacity is static; no time series). Discharging costs storage_discharge_cost $/MWh, standing for wear, so
+# storage cycles only when the price difference between hours covers it, and charging and discharging at once (which
+# wastes energy) always costs something; without it, storage_reservation's binaries would be needed to rule that out.
+storage_cost = StorageCost(charge_variable_cost=CostCurve(LinearCurve(0.0)),
+                           discharge_variable_cost=CostCurve(LinearCurve(Float64(storage_discharge_cost))))
 println("Building storage...")
 for sto in eachrow(df_storage)
     bus = first(get_components(x -> PSY.get_number(x) == sto.bus_id, Bus, sys))
-    op_cost = StorageCost(charge_variable_cost=CostCurve(LinearCurve(0.0)))
-    _add_storage(sys, bus, sto.Name, sto.EndCap, sto.EndEnergyCap, 0.92, op_cost)
+    _add_storage(sys, bus, sto.Name, sto.EndCap, sto.EndEnergyCap, 0.92, storage_cost)
 end
 println("  Added $(nrow(df_storage)) li-ion storage devices")
 
@@ -446,8 +457,7 @@ println("Building pumped hydro storage...")
 #]
 for ph in eachrow(df_pump)
     bus = first(get_components(x -> PSY.get_number(x) == ph.bus_id, Bus, sys))
-    op_cost = StorageCost(charge_variable_cost=CostCurve(LinearCurve(0.0)))
-    _add_storage(sys, bus, ph.name, ph.power_mw, ph.energy_mwh, 0.866, op_cost)
+    _add_storage(sys, bus, ph.name, ph.power_mw, ph.energy_mwh, 0.866, storage_cost)
     println("  Added $(ph.name): $(ph.power_mw) MW / $(ph.energy_mwh) MWh")
 end
 
@@ -465,13 +475,16 @@ println("  Storage:        $(length(collect(get_components(EnergyReservoirStorag
 ###############################################################################
 
 # --- Wind ---
+# Wind and solar cost 0 $/MWh, as in NYgrid. PowerSimulations counts a RenewableDispatch unit's variable cost as a
+# value of its output (objective_function_multiplier -1), so a positive cost would make wasting energy pay: storage
+# that charged and discharged at once would let the units produce, and earn, more.
+renewable_cost = RenewableGenerationCost(; variable=CostCurve(; value_curve=LinearCurve(0.0)))
 wind_ts_file = joinpath(ENV["TIMESERIES_DIR"], "wind_$(sim_year).csv")
 wind_ts = CSV.read(wind_ts_file, DataFrame)
 for gen in eachrow(df_wind)
     bus = first(get_components(x -> PSY.get_number(x) == gen.bus_id, Bus, sys))
     re_ts = Float64.(wind_ts[!, Symbol(gen.Name)])
-    op_cost = RenewableGenerationCost(; variable=CostCurve(; value_curve=LinearCurve(1.0)))
-    _add_wind(sys, bus, gen.Name, gen.Pmax, op_cost, re_ts)
+    _add_wind(sys, bus, gen.Name, gen.Pmax, renewable_cost, re_ts)
 end
 println("  Added $(nrow(df_wind)) wind generators")
 
@@ -482,8 +495,7 @@ upv_ts = CSV.read(upv_ts_file, DataFrame)
 for gen in eachrow(df_solar_upv)
     bus = first(get_components(x -> PSY.get_number(x) == gen.bus_id, Bus, sys))
     re_ts = Float64.(upv_ts[!, Symbol(gen.Name)])
-    op_cost = RenewableGenerationCost(; variable=CostCurve(; value_curve=LinearCurve(1.0)))
-    _add_upv(sys, bus, gen.Name, gen.Pmax, op_cost, re_ts)
+    _add_upv(sys, bus, gen.Name, gen.Pmax, renewable_cost, re_ts)
 end
 println("  Added $(nrow(df_solar_upv)) solar UPV generators")
 
@@ -567,7 +579,8 @@ neighbors = nothing
 if neighbor_nodes
     println("Building the neighbors' load and generators...")
     neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), ENV["TIMESERIES_DIR"], sim_year,
-                                 hourly_fuelcost, df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping)
+                                 hourly_fuelcost, df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
+                                 renewable_cost=renewable_cost, storage_cost=storage_cost)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
@@ -700,7 +713,8 @@ set_device_model!(template_uc, ThermalStandard, THERMAL_FORMULATIONS[thermal_for
 set_device_model!(template_uc, DeviceModel(PSY.Source, ImportExportSourceModel;
                                            attributes=Dict{String, Any}("reservation" => source_reservation)))
 set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
-set_device_model!(template_uc, EnergyReservoirStorage, StorageDispatchWithReserves)
+set_device_model!(template_uc, DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves;
+                                           attributes=Dict{String, Any}("reservation" => storage_reservation)))
 set_device_model!(template_uc, DeviceModel(Transformer2W, StaticBranch; duals=branch_duals))
 set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_duals))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
@@ -808,7 +822,9 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
-                          "neighbors" => neighbors_mode),
+                          "neighbors" => neighbors_mode,
+                          "storage_discharge_cost" => storage_discharge_cost,
+                          "storage_reservation" => storage_reservation),
     ), 2)
 end
 println("Timing written to $(joinpath(results_path, "timing.json"))")
