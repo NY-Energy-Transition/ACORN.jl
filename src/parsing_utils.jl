@@ -251,7 +251,6 @@ function _add_hydro(
     cost::PSY.OperationalCost,
     pm::PSY.PrimeMovers,
     ts,
-    budget=ts,
 )
     device = PSY.HydroDispatch(
         name=name,
@@ -278,12 +277,48 @@ function _add_hydro(
             scaling_factor_multiplier=PSY.get_max_active_power,
         )
     )
-    # The energy budget of HydroDispatchRunOfRiverBudget (hydro_energy_periods), in the same units as ts. With the
-    # default, ts itself, the budget does not bind. `nothing` adds none, for a series added later.
-    budget === nothing || PSY.add_time_series!(sys, device,
-        PSY.SingleTimeSeries("hydro_budget", TimeArray(TIMESTAMPS_2019, budget),
-                             scaling_factor_multiplier=PSY.get_max_active_power))
     return device
+end
+
+"""
+    _add_hydro_reservoir(sys, bus; name, pmax, cost, storage_max)
+
+A large hydro unit on energy periods (hydro_energy_periods): a HydroTurbine `name` of `pmax` MW on `bus`, fed by a
+HydroReservoir of the same name whose level is energy (MWh), between 0 and `storage_max`, starting empty. Spilling has
+no cost. The reservoir's inflow and level limit series are added once the inflow is known.
+"""
+function _add_hydro_reservoir(sys, bus::PSY.Bus; name, pmax, cost::PSY.HydroGenerationCost, storage_max)
+    turbine = PSY.HydroTurbine(
+        name=name,
+        available=true,
+        bus=bus,
+        active_power=0.0,
+        reactive_power=0.0,
+        rating=pmax / base_power,
+        active_power_limits=PSY.MinMax((0.0, pmax / base_power)),
+        reactive_power_limits=nothing,
+        ramp_limits=(up=pmax / base_power, down=pmax / base_power),
+        time_limits=(up=1.0, down=1.0),
+        base_power=base_power,
+        operation_cost=cost,
+        prime_mover_type=PrimeMovers.HY)
+    PSY.add_component!(sys, turbine)
+    reservoir = PSY.HydroReservoir(
+        name=name,
+        available=true,
+        storage_level_limits=(min=0.0, max=storage_max),
+        initial_level=0.0,
+        spillage_limits=nothing,
+        inflow=storage_max / base_power,    # HydroPowerSimulations adds inflow series x inflow to the per-unit level
+        outflow=0.0,
+        level_targets=nothing,
+        intake_elevation=0.0,
+        head_to_volume_factor=PSY.LinearCurve(0.0),
+        downstream_turbines=[turbine],
+        operation_cost=PSY.HydroReservoirCost(),
+        level_data_type=PSY.ReservoirDataType.ENERGY)
+    PSY.add_component!(sys, reservoir)
+    return turbine, reservoir
 end
 
 function _add_wind(sys, bus::PSY.Bus, name, rating, op_cost, re_ts)
