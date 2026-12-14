@@ -71,9 +71,17 @@ def test_pack_copies_or_recasts_results_nc(tmp_path):
         assert a.dtype == np.float32 and float(a.sel(time=TIMES[2]).values[1]) == 6.5
 
 
-def test_pack_refuses_both_forms(tmp_path):
+def test_version2_folder_with_a_table_as_csv(tmp_path):
+    """ACORN writes a table with no rows as <key>_UC.csv beside results.nc; reading and packing must accept it."""
     v1 = write_v1(tmp_path / "v1")
-    pack_results.pack(v1, tmp_path / "packed")
-    (v1 / "results.nc").write_bytes((tmp_path / "packed" / "results.nc").read_bytes())   # beside the CSV tables
-    with pytest.raises(ValueError, match="both results.nc"):
-        pack_results.pack(v1, tmp_path / "out")
+    v2 = tmp_path / "v2"
+    pack_results.pack(v1, v2)
+    pd.DataFrame(columns=["DateTime", "name", "value"]).to_csv(v2 / "ActivePowerVariable__HydroDispatch_UC.csv",
+                                                                index=False)
+    t = psi_tables.read_table(v2, "ActivePowerVariable__HydroDispatch")
+    assert t is not None and len(t) == 0 and list(t.columns) == ["DateTime", "name", "value"]
+    assert psi_tables.table_keys(v2, "ActivePowerVariable__*") == \
+        ["ActivePowerVariable__HydroDispatch", "ActivePowerVariable__ThermalStandard"]
+    stats = pack_results.pack(v2, tmp_path / "out")
+    assert stats["tables"] == 2 and (tmp_path / "out" / "ActivePowerVariable__HydroDispatch_UC.csv").exists()
+    assert (tmp_path / "out" / "results.nc").read_bytes() == (v2 / "results.nc").read_bytes()

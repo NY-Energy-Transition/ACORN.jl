@@ -1,9 +1,14 @@
-# PowerSimulations' realized tables (variables, auxiliary variables, parameters, duals and expressions), written to
-# <path>/results.nc as docs/outputs.md describes. Each table in long form (DateTime, name, value) becomes one
-# (time x component) array named <key>_<stage>, with characters other than letters, digits and underscores replaced by
-# "_", and its components' names in the coordinate <array>_component; batch/pack_results.py gives the same names to
-# tables it packs from CSV. A component missing in an hour is NaN. A table in another form, or with no rows, is written
-# as <key>_<stage>.csv instead. Returns the number of arrays written.
+"""
+    export_results_nc(results, variables, stage, path; attrib=[])
+
+Write PowerSimulations' realized tables (variables, auxiliary variables, parameters, duals and expressions) to
+`<path>/results.nc`, as docs/outputs.md describes. Each table in long form (DateTime, name, value) becomes one
+(time x component) array named `<key>_<stage>`, with characters other than letters, digits and underscores replaced by
+"_". Its components' names are the coordinate `<name>_component`, where `<name>` is the array's name; names that are
+all integers (buses) sort as numbers. batch/pack_results.py gives the same names to the tables it packs from CSV. A
+component missing in an hour is NaN. A table with no rows, or with columns other than DateTime, name and value, is
+written as `<key>_<stage>.csv` instead. `attrib` sets the file's attributes. Returns the number of arrays written.
+"""
 function export_results_nc(results, variables, stage, path; attrib=Pair{String,Any}[])
     tables = Tuple{String,String,DataFrame}[]
     for (kind, cont) in (("variable", variables),

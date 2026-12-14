@@ -6,15 +6,17 @@
 
 Usage: python batch/pack_results.py <results dir> <out dir> [--float32] [--gzip-over-mb 5]
 
-ACORN writes PowerSimulations' variables, parameters, duals and expressions to results.nc (docs/outputs.md, results
-schema version 2), stored losslessly with zlib and the shuffle filter. This copies it, or with --float32 rewrites it
-keeping about 7 significant digits, which halves the file.
+ACORN writes PowerSimulations' variables, auxiliary variables, parameters, duals and expressions to results.nc
+(docs/outputs.md, results schema version 2), compressed losslessly with zlib and the shuffle filter. This copies it, or
+with --float32 rewrites its tables as float32, which keeps about 7 significant digits. A table ACORN wrote as CSV beside
+it (one with no rows, or in another form) is copied like the other files.
 
-Results written before version 2 have each table as a long CSV (DateTime, name, value): 738 MB of the 791 MB that a
-full year of a 2040 portfolio (about 240 generating and storage units) wrote. This packs those tables into results.nc
-as ACORN now writes it: one variable per table with dimensions (time, <variable>_component), named after the CSV's
-stem with characters other than letters, digits and underscores replaced by "_", and the original file name in its
-"source_file" attribute. The year's 738 MB of tables pack into 37 MB, or 18 MB with --float32.
+Results written before version 2 have each table as a long CSV (DateTime, name, value): 738 MB of the 791 MB that a full
+year of a 2040 portfolio (about 240 generating and storage units) wrote. This packs those tables into results.nc with
+the array names, coordinates and compression that ACORN uses. Each table becomes one array, named after the CSV's stem
+with characters other than letters, digits and underscores replaced by "_", with dimensions (time, <name>_component) and
+the original file name in its "source_file" attribute. The year's 738 MB of tables pack into 37 MB, or 18 MB with
+--float32.
 
 Every other file (ACORN's own outputs, optimizer_stats.csv, timing.json, status.json) is copied as it is, and CSVs
 larger than --gzip-over-mb are gzipped (pandas reads .csv.gz directly). Subfolders are skipped.
@@ -76,7 +78,7 @@ def pack(results, out, float32=False, gzip_over_mb=5.0):
     for path in sorted(results.iterdir()):
         if path == src_nc:
             continue
-        if path.suffix == ".csv" and is_psi_table(path):
+        if path.suffix == ".csv" and not src_nc.exists() and is_psi_table(path):
             w = wide(path)
             name = var_name(path.stem)
             if name in data:
@@ -100,8 +102,6 @@ def pack(results, out, float32=False, gzip_over_mb=5.0):
             kept.append(path.name)
     nc = out / "results.nc"
     if src_nc.exists():
-        if data:
-            raise ValueError(f"{results} has both results.nc and PowerSimulations tables as CSV")
         n = copy_nc(src_nc, nc, float32)
         return dict(tables=n, table_csv_mb=0.0, netcdf_mb=nc.stat().st_size / 1e6, other_files=len(kept))
     if data:
