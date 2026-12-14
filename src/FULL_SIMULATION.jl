@@ -15,6 +15,7 @@ include(joinpath(@__DIR__, "post_process.jl"))
 include(joinpath(@__DIR__, "neighbors.jl"))
 include(joinpath(@__DIR__, "hydro_periods.jl"))
 include(joinpath(@__DIR__, "flexible_demand.jl"))
+include(joinpath(@__DIR__, "zonal_results.jl"))
 
 
 # Reserve requirements and the units that provide them count only the components for which `keep` is true (with
@@ -101,6 +102,9 @@ storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
 external_buses       = get(config, "external_buses", false)
+# "zonal": zonal.nc and unit_summary.csv (src/zonal_results.jl) with ACORN's CSV files; "full" also writes
+# PowerSimulations' own tables to results.nc
+results_detail       = get(config, "results_detail", "zonal")
 # NYSERDA's 2040 values (FLEX_DEFAULTS in src/flexible_demand.jl) apply without the key and to any component or field
 # it leaves out
 flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
@@ -116,6 +120,7 @@ external_buses isa Bool || error("external_buses must be true or false")
     @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
           "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
+results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
 neighbor_nodes && haskey(config, "external_buses") && !external_buses &&
@@ -136,7 +141,7 @@ if !internal_slack && !zonal_shedding
 end
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
         "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
-        "solver=$(solver_name)")
+        "solver=$(solver_name), results=$(results_detail)")
 println("Flexible demand: " * join([s.fraction > 0 ?
     "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
     for (c, s) in sort(collect(flexible_demand))], "; "))
@@ -157,7 +162,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 2
+const RESULTS_SCHEMA_VERSION = 3
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -623,16 +628,21 @@ for (b, ts) in bus_load
     zone_totals[z] = get(zone_totals, z, zeros(8760)) .+ ts
 end
 
-# 3. Zone-level DPV + small hydro offsets (normalized ts × Pmax, summed by zone)
+# 3. Zone-level DPV + small hydro offsets (normalized ts × Pmax, summed by zone); the distributed solar and small hydro
+# are also kept apart, for zonal.nc
 dpv_ts = CSV.read(joinpath(ENV["TIMESERIES_DIR"], "solar_$(sim_year).csv"), DataFrame)
 offset_z = Dict{String, Vector{Float64}}()
+dpv_z = Dict{String, Vector{Float64}}()
+small_hydro_z = Dict{String, Vector{Float64}}()
 for d in eachrow(df_solar_dpv)
-    offset_z[d.zone] = get(offset_z, d.zone, zeros(8760)) .+
-                       d.Pmax .* Float64.(dpv_ts[!, Symbol(d.Name)])
+    output = d.Pmax .* Float64.(dpv_ts[!, Symbol(d.Name)])
+    offset_z[d.zone] = get(offset_z, d.zone, zeros(8760)) .+ output
+    dpv_z[d.zone] = get(dpv_z, d.zone, zeros(8760)) .+ output
 end
 for hy in eachrow(filter(row -> row.is_small, df_hydro))
-    offset_z[hy.zone] = get(offset_z, hy.zone, zeros(8760)) .+
-                       hy.Pmax .* Float64.(hydro_ts[!, Symbol(hy.Name)])
+    output = hy.Pmax .* Float64.(hydro_ts[!, Symbol(hy.Name)])
+    offset_z[hy.zone] = get(offset_z, hy.zone, zeros(8760)) .+ output
+    small_hydro_z[hy.zone] = get(small_hydro_z, hy.zone, zeros(8760)) .+ output
 end
 
 # 4. Subtract offsets from each bus, weighted by its share of gross zone load
@@ -710,6 +720,32 @@ if neighbor_nodes
                                  renewable_cost=renewable_cost, storage_cost=storage_cost)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
+
+# Every unit the model dispatches, with its generation or storage type and fuel, for zonal.nc and unit_summary.csv; it
+# stops here, before the simulation, if a fuel has no CO2 factor
+unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen, hydro_large=df_hydro_large,
+    hydro_cap=hydro_cap, wind=df_wind, solar_upv=df_solar_upv, storage=df_storage, pumped=df_pump,
+    neighbor_units=neighbors === nothing ? nothing : neighbors.units,
+    neighbor_thermal=neighbors === nothing ? nothing :
+                     CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame))
+let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
+    moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
+    isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *
+                            "the zone in their table: $(join(moved, ", "))"
+end
+# Each zone's load before and after distributed solar and small hydro are subtracted (the neighbors' load has nothing
+# subtracted)
+load_stages = Dict(z => (gross=zone_totals[z], dpv=get(dpv_z, z, zeros(8760)),
+                         small_hydro=get(small_hydro_z, z, zeros(8760)),
+                         dropped=haskey(behind_meter, z) ? behind_meter[z].dropped : zeros(8760))
+                   for z in keys(zone_totals))
+if neighbors !== nothing
+    for (b, series) in neighbors.bus_load
+        r = string(neighbors.bus_zone[b])
+        stages = get(load_stages, r, (gross=zeros(8760), dpv=zeros(8760), small_hydro=zeros(8760), dropped=zeros(8760)))
+        load_stages[r] = merge(stages, (gross=stages.gross .+ series,))
+    end
+end
 
 # --- Reserves: New York's load, renewables and units only ---
 println("Adding reserves...")
@@ -919,14 +955,16 @@ println("  Executed in $(round(execute_seconds; digits=1)) s")
 results     = SimulationResults(sim; ignore_status=true)
 results_uc  = get_decision_problem_results(results, "UC")
 set_system!(results_uc, sys)
-variables   = PSI.read_realized_variables(results_uc)
 
 results_path = joinpath(results.path, "results")
 mkpath(results_path)
 
-export_results_nc(results_uc, variables, "UC", results_path;
-                  attrib=["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year])
-println("Results written to the staging folder $(results_path)")
+file_attrib = ["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year]
+if results_detail == "full"
+    variables = PSI.read_realized_variables(results_uc)
+    export_results_nc(results_uc, variables, "UC", results_path; attrib=file_attrib)
+    println("PowerSimulations' tables written to $(joinpath(results_path, "results.nc"))")
+end
 
 optimizer_stats = PSI.read_optimizer_stats(results_uc)
 CSV.write(joinpath(results_path, "optimizer_stats.csv"), optimizer_stats)
@@ -952,6 +990,11 @@ hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.c
 flex_shifted = nrow(flex_devices) > 0 ? export_flexible_demand(results_uc, results_path, flex_devices) :
                Dict(c => 0.0 for c in FLEX_COMPONENTS)
 price_duals && write_price_inputs(ptdf, sys, results_path)
+export_zonal_results(results_uc, sys, results_path; catalog=unit_types, ny_zones=string.(load_zones),
+    load_stages=load_stages, flex_devices=flex_devices, shed_units=shed_units, base_power=base_power,
+    hydro_available=hydro_available, storage_discharge_cost=storage_discharge_cost, ptdf=price_duals ? ptdf : nothing,
+    attrib=file_attrib)
+println("Results written to the staging folder $(results_path)")
 
 open(joinpath(results_path, "timing.json"), "w") do io
     JSON.print(io, Dict(
@@ -974,6 +1017,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "storage_reservation" => storage_reservation,
                           "hydro_energy_periods" => hydro_energy_periods,
                           "external_buses" => build_external,
+                          "results_detail" => results_detail,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end
@@ -984,8 +1028,10 @@ println("\nSimulation complete!")
 println("  Year:         $(sim_year)")
 println("  Steps:        $(steps)")
 println("  Results path: $(year_output_dir)")
-for (name, df) in variables
-    println("  $(name): $(nrow(df)) rows x $(ncol(df)-1) components")
+if results_detail == "full"
+    for (name, df) in variables
+        println("  $(name): $(nrow(df)) rows x $(ncol(df)-1) components")
+    end
 end
 
 

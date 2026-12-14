@@ -19,8 +19,10 @@
 #                             and exporting in the same hour
 #   solver                    "gurobi"* | "highs"; mip_gap (1e-2), time_limit (10000 s), threads (solver default)
 #   start_step, max_steps     a window of the year: steps start_step (1) .. start_step + max_steps - 1
-#   price_duals               true | false*         record balance, branch and interface duals and write ptdf.csv and
-#                             interface_branches.csv
+#   price_duals               true | false*         record balance, branch and interface duals, add zonal LMPs to
+#                             zonal.nc, and write ptdf.csv and interface_branches.csv
+#   results_detail            "zonal"* | "full"     "full" also writes PowerSimulations' tables to results.nc; every
+#                             run writes zonal.nc and unit_summary.csv (src/zonal_results.jl)
 #   export_price              $/MWh (0.01)          what an export earns; imports cost interconnect_prices (one price
 #                             per neighboring system)
 #   neighbors                 "sources"* | "nodes"  "nodes" builds ISO-NE, PJM and IESO as load and generators at their
