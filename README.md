@@ -160,7 +160,7 @@ runs/
             gen/             generator and storage tables
             grid/            buses, branches, interfaces and interconnects
             load/            how each load component is spread over the buses
-        output/              results, one folder per year (not tracked by git)
+        output/              results, one folder per climate and year (not tracked by git)
 time_series/
     fuelPriceWeekly_2023.csv
     <climate_scenario>/      hourly series, one file per series and year
@@ -385,8 +385,10 @@ adoption.
 
 ### Outputs
 
-Each year's results are in `runs/<RUN_NAME>/output/<YEAR>/<RUN_NAME>_<YEAR>/results/`. When a year is run again into
-the same output folder, PowerSimulations adds `-2`, `-3`, ... to `<RUN_NAME>_<YEAR>`.
+Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`, and a batch job's in
+`<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`. Running a year again replaces its folder once the new run
+has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 1, which
+`timing.json` records).
 
 Besides PowerSimulations' variable files and `optimizer_stats.csv`, each year's results folder holds `branches.csv`,
 `branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`, `unserved_by_bus.csv`,
@@ -430,8 +432,6 @@ only on synthetic fleets, over 3 days.
 
 ## Known issues
 
-- The results path is long. For example, for the year 1982 of a run named `nyserda_clean_historical` it is
-  `runs/nyserda_clean_historical/output/1982/nyserda_clean_historical_1982/results`.
 - The `-GurobiThreads` option of `run_simulation_parallel.ps1` sets the environment variable `GUROBI_THREADS`, which
   `src/FULL_SIMULATION.jl` does not read, so it does not change Gurobi's threads.
 

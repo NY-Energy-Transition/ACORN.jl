@@ -21,7 +21,7 @@ Writes nodal_prices.csv (DateTime, bus, zone, lmp) and zonal_prices.csv (DateTim
 directory, and prints the mean zonal prices.
 
 Example:
-  python scripts/nodal_prices.py runs/<run>/output/1983/<simulation>/results --grid runs/<run>/config/grid --check runs/<run>/config/gen
+  python scripts/nodal_prices.py runs/<run>/output/historical/1983 --grid runs/<run>/config/grid --check runs/<run>/config/gen
 """
 import argparse
 from pathlib import Path

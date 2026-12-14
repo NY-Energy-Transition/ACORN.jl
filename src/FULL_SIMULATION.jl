@@ -146,6 +146,17 @@ end
 # Load static data (same across all years)
 ###############################################################################
 output_dir = ENV["OUTPUT_DIR"]
+# The year's results go to <OUTPUT_DIR>/<year>/, in the layout and with the files of docs/outputs.md (schema version
+# RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
+# once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
+# A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
+const RESULTS_SCHEMA_VERSION = 1
+year_output_dir = joinpath(output_dir, string(sim_year))
+staging_dir = joinpath(output_dir, ".$(sim_year).partial")
+if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
+    error("$(year_output_dir) exists but is not an ACORN results folder (it has no timing.json); " *
+          "move it before running $(sim_year)")
+end
 run_name = ENV["RUN_NAME"]
 horizon    = config["horizon"]
 interval   = config["interval"]
@@ -763,8 +774,8 @@ PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 ###############################################################################
 # Simulation setup
 ###############################################################################
-year_output_dir = joinpath(output_dir, string(sim_year))
-mkpath(year_output_dir)
+isdir(staging_dir) && rm(staging_dir; recursive=true)
+mkpath(staging_dir)
 
 solver = if solver_name == "gurobi"
     optimizer_with_attributes(
@@ -857,11 +868,11 @@ max_steps === nothing || (steps = min(steps, Int(max_steps)))
 initial_time = first(TIMESTAMPS_2019) + Hour((start_step - 1) * interval)
 
 sim = Simulation(
-    name="$(run_name)_$(sim_year)",
+    name="sim",
     steps=steps,
     models=models,
     sequence=sequence,
-    simulation_folder=year_output_dir,
+    simulation_folder=staging_dir,
     initial_time=initial_time,
 )
 
@@ -892,7 +903,7 @@ results_path = joinpath(results.path, "results")
 mkpath(results_path)
 
 export_results_csv(results_uc, variables, "UC", results_path)
-println("Results saved to $(results_path)")
+println("Results written to the staging folder $(results_path)")
 
 optimizer_stats = PSI.read_optimizer_stats(results_uc)
 CSV.write(joinpath(results_path, "optimizer_stats.csv"), optimizer_stats)
@@ -919,6 +930,8 @@ price_duals && write_price_inputs(ptdf, sys, results_path)
 
 open(joinpath(results_path, "timing.json"), "w") do io
     JSON.print(io, Dict(
+        "schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name,
+        "climate_scenario" => get(ENV, "CLIMATE_SCENARIO", ""),
         "year" => sim_year, "steps" => steps, "start_step" => start_step, "horizon_h" => horizon,
         "interval_h" => interval, "solver" => solver_name, "mip_gap" => mip_gap,
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
@@ -941,18 +954,19 @@ println("Timing written to $(joinpath(results_path, "timing.json"))")
 println("\nSimulation complete!")
 println("  Year:         $(sim_year)")
 println("  Steps:        $(steps)")
-println("  Results path: $(results_path)")
+println("  Results path: $(year_output_dir)")
 for (name, df) in variables
     println("  $(name): $(nrow(df)) rows x $(ncol(df)-1) components")
 end
 
 
-# --- Cleanup: drop the big artifacts once CSVs are written ---
-store_dir = joinpath(results.path, "data_store")
-isdir(store_dir) && rm(store_dir; recursive=true)
-
-problems_dir = joinpath(results.path, "problems")
-isdir(problems_dir) && rm(problems_dir; recursive=true)
+# --- Keep PowerSimulations' log with the results, replace the year's folder, and drop the staging folder (with
+# PowerSimulations' data store and serialized problems) ---
+psi_log = joinpath(results.path, "logs", "simulation.log")
+isfile(psi_log) && cp(psi_log, joinpath(results_path, "simulation.log"); force=true)
+isdir(year_output_dir) && rm(year_output_dir; recursive=true)
+mv(results_path, year_output_dir)
+rm(staging_dir; recursive=true)
 
 
 exit(0)
