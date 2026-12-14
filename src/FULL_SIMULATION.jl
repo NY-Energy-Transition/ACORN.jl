@@ -12,13 +12,16 @@ ENV["SIENNA_RANDOM_SEED"] = "12345"
 include(joinpath(@__DIR__, "parsing_utils.jl"))
 include(joinpath(@__DIR__, "network_options.jl"))
 include(joinpath(@__DIR__, "post_process.jl"))
+include(joinpath(@__DIR__, "neighbors.jl"))
 
 
-function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
+# Reserve requirements and the units that provide them count only the components for which `keep` is true (with
+# neighbors "nodes", New York's).
+function add_reserves(sys; reg_frac=0.05, spin_frac=0.10, keep=x -> true)
     PSY.set_units_base_system!(sys, UnitSystem.NATURAL_UNITS)
 
     # --- Reg_Up: 5% of gross load ---
-    loads = collect(get_components(StandardLoad, sys))
+    loads = collect(get_components(keep, StandardLoad, sys))
     ts_ts = get_time_series_timestamps(SingleTimeSeries, loads[1], "max_active_power")
     reg_ts = sum(get_time_series_values(SingleTimeSeries, l, "max_active_power") for l in loads) .* reg_frac
 
@@ -28,7 +31,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
         deployed_fraction=0.0, max_participation_factor=0.5,
         max_output_fraction=0.5, sustained_time=3600.0)
     
-    add_service!(sys, reg, get_components(x -> !(x isa StaticLoad) && !(x isa PSY.Source),
+    add_service!(sys, reg, get_components(x -> keep(x) && !(x isa StaticLoad) && !(x isa PSY.Source),
                                           StaticInjection, sys))
     #add_service!(sys, reg, get_components(x -> x isa ThermalGen, StaticInjection, sys))
 
@@ -38,7 +41,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
                          scaling_factor_multiplier=get_requirement))
 
     # --- Flex_Up: 10% of available renewable output ---
-    rens = collect(get_components(x -> get_available(x), PSY.RenewableGen, sys))
+    rens = collect(get_components(x -> keep(x) && get_available(x), PSY.RenewableGen, sys))
     if !isempty(rens)
         spin_ts = sum(get_time_series_values(SingleTimeSeries, r, "max_active_power") for r in rens) .* spin_frac
         spin = PSY.VariableReserve{ReserveUp}(
@@ -46,8 +49,8 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10)
             requirement=maximum(spin_ts)/100,
             deployed_fraction=0.0, max_participation_factor=0.5,
             max_output_fraction=1.0, sustained_time=3600.0)
-        add_service!(sys, spin, get_components(x -> !(x isa StaticLoad) && !(x isa RenewableGen) && !(x isa PSY.Source),
-                                               StaticInjection, sys))
+        add_service!(sys, spin, get_components(x -> keep(x) && !(x isa StaticLoad) && !(x isa RenewableGen) &&
+                                                 !(x isa PSY.Source), StaticInjection, sys))
         #add_service!(sys, spin, get_components(x -> x isa ThermalGen, StaticInjection, sys))
 
         add_time_series!(sys, spin,
@@ -91,10 +94,17 @@ start_step           = Int(get(config, "start_step", 1))
 max_steps            = get(config, "max_steps", nothing)
 price_duals          = get(config, "price_duals", false)
 export_price         = get(config, "export_price", 0.01)
+neighbors_mode       = get(config, "neighbors", "sources")
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
+neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
+neighbor_nodes = neighbors_mode == "nodes"
+# Shedding at the external buses costs load_shed_penalty, as New York's does at its Shed_ units.
+neighbor_nodes && !zonal_shedding &&
+    error("neighbors \"nodes\" needs \"zonal_shedding\": true, so that the neighbors' load can go unserved at " *
+          "their own buses, at load_shed_penalty")
 haskey(THERMAL_FORMULATIONS, thermal_formulation) ||
     error("thermal_formulation must be one of $(sort(collect(keys(THERMAL_FORMULATIONS))))")
 if !internal_slack && !zonal_shedding
@@ -103,7 +113,8 @@ if !internal_slack && !zonal_shedding
           "infeasible."
 end
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
-        "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), solver=$(solver_name)")
+        "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
+        "solver=$(solver_name)")
 
 if solver_name == "gurobi"
     using Gurobi
@@ -206,12 +217,18 @@ for (_, br) in enumerate(eachrow(df_branch))
     end
 end
 
-# HVDC
-#for (_, hvdc) in enumerate(eachrow(df_hvdc))
-#    from_bus = first(get_components(x -> PSY.get_number(x) == hvdc.from_bus, Bus, sys))
-#    to_bus   = first(get_components(x -> PSY.get_number(x) == hvdc.to_bus,   Bus, sys))
-#    _build_hvdc(sys; frombus=from_bus, tobus=to_bus, name=hvdc.name, r=0.0, x=0.0, b=0.0, rating=hvdc.Pmax)
-#end
+# HVDC links between the external buses and New York's, built only with neighbors "nodes" (with "sources", the HVDC
+# Sources stand in for them). Limits Pmin to Pmax of hvdc_config.csv, positive from from_bus to to_bus.
+if neighbor_nodes
+    for hvdc in eachrow(df_hvdc)
+        hvdc.status == 0 && continue
+        from_bus = first(get_components(x -> PSY.get_number(x) == hvdc.from_bus, Bus, sys))
+        to_bus   = first(get_components(x -> PSY.get_number(x) == hvdc.to_bus,   Bus, sys))
+        _build_hvdc(sys; frombus=from_bus, tobus=to_bus, name=string(hvdc.name), pmin=Float64(hvdc.Pmin),
+                    pmax=Float64(hvdc.Pmax))
+        println("  Added link $(hvdc.name): bus $(hvdc.from_bus) to $(hvdc.to_bus), $(hvdc.Pmin) to $(hvdc.Pmax) MW")
+    end
+end
 
 # Interface flow limits (internal NYISO interfaces)
 for idx = 1:nrow(df_iflim)
@@ -226,15 +243,18 @@ end
 
 # --- External interconnects (sources + corridor interface caps) ---
 df_ext = CSV.read(joinpath(grid_dir, "external_interconnects.csv"), DataFrame)
+# With neighbors "nodes", only Hydro-Québec's rows are Sources; ISO-NE, PJM and IESO are built at their external buses
+# below. The corridors are built from every row, as with "sources".
+df_src = neighbor_nodes ? filter(r -> string(r.interface) == "HQ", df_ext) : df_ext
 
 # Per-row Source components (injection caps at each bus).
 # The caps in MW are enforced by the offer curves' breakpoints. active_power_limits is given the same MW numbers on a
 # 100 MVA device base, so it reads as 100 x the cap and doesn't bind; source_static keeps the caps in MW.
-source_static = DataFrame(source="Source_" .* string.(df_ext.name) .* "_" .* string.(df_ext.bus_id),
-                          import_mw=Float64.(df_ext.if_max_mw), export_mw=-Float64.(df_ext.if_min_mw))
+source_static = DataFrame(source="Source_" .* string.(df_src.name) .* "_" .* string.(df_src.bus_id),
+                          import_mw=Float64.(df_src.if_max_mw), export_mw=-Float64.(df_src.if_min_mw))
 # Imports cost interconnect_prices[ic.interface] $/MWh (a negative price is set to 0); exports earn export_price
 # $/MWh, which PSI subtracts from the objective.
-for ic in eachrow(df_ext)
+for ic in eachrow(df_src)
     bus = first(get_components(x -> PSY.get_number(x) == ic.bus_id, Bus, sys))
     price = max(Float64(config["interconnect_prices"][ic.interface]), 0.0)
 
@@ -266,7 +286,7 @@ for ic in eachrow(df_ext)
     PSY.add_component!(sys, source)
     println("  Added Source_$(ic.name)_$(ic.bus_id): import=$(import_mw) MW, export=$(export_mw) MW")
 end
-let import_price = Dict(a => max(Float64(config["interconnect_prices"][a]), 0.0) for a in unique(string.(df_ext.interface))),
+let import_price = Dict(a => max(Float64(config["interconnect_prices"][a]), 0.0) for a in unique(string.(df_src.interface))),
     h2_mc = Float64.(df_hydrogen.hydrogen_heat_rate .* df_hydrogen.hydrogen_fuel_price)
     h2 = isempty(h2_mc) ? "no hydrogen units" :
          "hydrogen marginal cost $(round(minimum(h2_mc); digits=1)) to $(round(maximum(h2_mc); digits=1)) \$/MWh"
@@ -542,15 +562,27 @@ for (b, ts) in bus_load
 end
 println("  Added $(length(bus_load)) loads")
 
-# --- Reserves ---
+# --- Neighbors as load and generators at their external buses ---
+neighbors = nothing
+if neighbor_nodes
+    println("Building the neighbors' load and generators...")
+    neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), ENV["TIMESERIES_DIR"], sim_year,
+                                 hourly_fuelcost, df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping)
+end
+neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
+
+# --- Reserves: New York's load, renewables and units only ---
 println("Adding reserves...")
-add_reserves(sys)
+add_reserves(sys; keep=x -> in_new_york(x, neighbor_regions))
 println("  Reserves added")
 
-# --- Zonal shedding: added after the reserves, so the Shed_ units carry none ---
+# --- Zonal shedding: added after the reserves, so the Shed_ units carry none; with neighbors "nodes", also at the
+# external load buses, at the same penalty ---
 shed_units = nothing
 if zonal_shedding
-    shed_units = add_shed_units!(sys, bus_load, bus_zone, load_shed_penalty)
+    shed_units = neighbors === nothing ? add_shed_units!(sys, bus_load, bus_zone, load_shed_penalty) :
+                 add_shed_units!(sys, merge(bus_load, neighbors.bus_load), merge(bus_zone, neighbors.bus_zone),
+                                 load_shed_penalty)
 end
 load_zones = sort(unique(collect(values(bus_zone))))
 
@@ -558,6 +590,7 @@ load_zones = sort(unique(collect(values(bus_zone))))
 interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
+interface_bounds = Dict()
 internal_interfaces = ["IF_" * string(idx) for idx = 1:nrow(df_iflim)]
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
@@ -577,6 +610,8 @@ if tie_limits_mode == "hourly"
     f_tie = joinpath(ENV["TIMESERIES_DIR"], "tie_limits_$(sim_year).csv")
     attach_tie_limits!(sys, f_tie, source_static)
     tie_caps = read_hourly_csv(f_tie)
+    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links
+    neighbor_nodes && (interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty))
 end
 PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 
@@ -648,6 +683,13 @@ end
 PSY.transform_single_time_series!(sys, Hour(horizon), Hour(interval))
 
 ptdf = PTDF(sys)
+if neighbors !== nothing
+    try
+        report_neighbor_placement(ptdf, sys, neighbors)
+    catch e
+        @error "The neighbors' placement check failed" exception=(e, catch_backtrace())
+    end
+end
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
                          duals=price_duals ? [CopperPlateBalanceConstraint] : DataType[]),
@@ -661,7 +703,7 @@ set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
 set_device_model!(template_uc, EnergyReservoirStorage, StorageDispatchWithReserves)
 set_device_model!(template_uc, DeviceModel(Transformer2W, StaticBranch; duals=branch_duals))
 set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_duals))
-#set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
+neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
 # One model per interface, so the internal interfaces and the corridors can differ in slack and formulation
@@ -740,7 +782,16 @@ println("Total simulation objective value: $(round(total_objective; digits=2))")
 
 export_network_flows(results_uc, sys, results_path;
     interface_ratio=interface_ratio, line_ratio=line_ratio, tie_caps=tie_caps, tie_static=source_static,
-    shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units)
+    shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions,
+    interface_bounds=interface_bounds)
+# A failure in the neighbors' outputs is logged rather than stopping the run before its other outputs.
+if neighbors !== nothing
+    try
+        export_neighbors(results_uc, sys, results_path; nb=neighbors, shed_units=shed_units)
+    catch e
+        @error "Writing neighbors.csv and neighbor_ties.csv failed" exception=(e, catch_backtrace())
+    end
+end
 export_curtailment(results_uc, results_path; renewable_units=renewable_units, behind_meter=behind_meter)
 shed_units === nothing || CSV.write(joinpath(results_path, "shed_units.csv"), shed_units)
 price_duals && write_price_inputs(ptdf, sys, results_path)
@@ -756,7 +807,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
-                          "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price),
+                          "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
+                          "neighbors" => neighbors_mode),
     ), 2)
 end
 println("Timing written to $(joinpath(results_path, "timing.json"))")
