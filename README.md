@@ -276,7 +276,9 @@ add MbedTLS_jll
   `test_run`.
 
 The remaining keys are optional, and each has the default given below. With every key at its default, the model is
-britols/sienna_ny's. `src/network_options.jl` describes each option.
+britols/sienna_ny's, except for the storage options (`storage_discharge_cost` and `storage_reservation`) and the cost
+of wind and solar, which is 0 $/MWh as in NYgrid (britols/sienna_ny's 1 $/MWh counts as a value of their output,
+which made wasting energy pay). `src/network_options.jl` describes the network options.
 
 - `transmission_ratings`: `"static"` (default) or `"dynamic"`. `"dynamic"` scales the limits of the internal
   interfaces and the ratings of the lines that have their own rating (three border lines) by hourly ratios in
@@ -303,6 +305,13 @@ britols/sienna_ny's. `src/network_options.jl` describes each option.
   fleet kept for reliability.
 - `source_reservation`: `false` drops the binary variable that prevents a Source from importing and exporting in the
   same hour. Default `true`.
+- `storage_discharge_cost`: the cost of discharging storage, in $/MWh, standing for wear (default 1). Storage then
+  cycles only when the price difference between hours covers it, and charging and discharging in the same hour,
+  which wastes energy, always costs something.
+- `storage_reservation`: `true` adds the binary variable that prevents a storage unit from charging and discharging
+  in the same hour, which makes every step a mixed-integer problem. Default `false`: with a positive
+  `storage_discharge_cost` the binaries are not needed, and every step is a linear problem unless
+  `source_reservation` or `thermal_formulation` adds binaries of its own.
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).

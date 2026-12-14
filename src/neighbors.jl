@@ -59,20 +59,23 @@ function _cf_series(series_dir, kind, year, unit_names)
 end
 
 """
-    build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_mapping, pm_mapping)
+    build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
+                     storage_cost)
 
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
 (`config/neighbors`) and the series in `series_dir`. Each bus of `loads.csv` gets a StandardLoad `load_<bus>`: its
 region's series times the bus's share times the factor of the hour's month in `monthly_factors.csv` (the month of the
 hour's 2019 timestamp). A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
-table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Otherwise thermal, wind, solar and
+table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
+`renewable_cost` and storage units `storage_cost`, New York's operating costs; otherwise thermal, wind, solar and
 storage units are built as New York's are. Every hydro unit is a
 dispatchable run-of-river unit, as New York's large hydro, whatever its `is_small`.
 
 Returns `(bus_load, bus_zone, units, regions)`: each neighbor bus's hourly load (MW) and region, a table of the units
 (unit, region, technology, bus, pmax_mw) and the regions in `loads.csv`.
 """
-function build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_mapping, pm_mapping)
+function build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
+                          storage_cost)
     bus_zone_cfg = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
 
     # --- load ---
@@ -160,8 +163,7 @@ function build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_map
         cf = _cf_series(series_dir, kind, year, rows.Name)
         add_unit! = kind == "wind" ? _add_wind : _add_upv
         for gen in eachrow(rows)
-            op_cost = RenewableGenerationCost(; variable=CostCurve(; value_curve=LinearCurve(1.0)))
-            add_unit!(sys, _bus(sys, Int(gen.bus_id)), string(gen.Name), Float64(gen.Pmax), op_cost,
+            add_unit!(sys, _bus(sys, Int(gen.bus_id)), string(gen.Name), Float64(gen.Pmax), renewable_cost,
                       Float64.(cf[!, string(gen.Name)]))
             push!(units, (string(gen.Name), string(gen.region), kind, Int(gen.bus_id), Float64(gen.Pmax)))
         end
@@ -185,9 +187,8 @@ function build_neighbors!(sys, dir, series_dir, year, fuelcost, df_bus; fuel_map
     if st !== nothing
         _check_regions(st, "storage_config.csv", bus_zone_cfg)
         for s in eachrow(st)
-            op_cost = StorageCost(charge_variable_cost=CostCurve(LinearCurve(0.0)))
             _add_storage(sys, _bus(sys, Int(s.bus_id)), string(s.Name), Float64(s.EndCap), Float64(s.EndEnergyCap),
-                         0.92, op_cost)
+                         0.92, storage_cost)
             push!(units, (string(s.Name), string(s.region), "storage", Int(s.bus_id), Float64(s.EndCap)))
         end
     end
