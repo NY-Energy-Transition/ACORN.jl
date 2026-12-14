@@ -172,9 +172,9 @@ end
     set_interface_models!(template, sys; dynamic, internal_slack, duals)
 
 Set one ServiceModel per interface. The interfaces of interfaceflow_limits.csv (IF_1..IF_14) are
-VariableMaxInterfaceFlow when their ratings vary by hour, with or without slack; the import corridors
-(IF_<area>_corridor) keep ConstantMaxInterfaceFlow with slack; the hourly tie caps (Ties_*) are VariableMaxInterfaceFlow
-with slack.
+VariableMaxInterfaceFlow when `dynamic` is true (IF_14's hourly ratio stays 1), with or without slack; the import
+corridors (IF_<area>_corridor) keep ConstantMaxInterfaceFlow with slack; the hourly tie caps (Ties_*) are
+VariableMaxInterfaceFlow with slack.
 """
 function set_interface_models!(template, sys; dynamic::Bool, internal_slack::Bool, duals::Bool)
     for iface in PSY.get_components(PSY.TransmissionInterface, sys)

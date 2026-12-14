@@ -192,14 +192,14 @@ By Vivek:
 - the links in `hvdc_config.csv` are built between their external buses and New York's (2026-12-11);
 - neighbor load is scaled by New York's monthly load growth (2026-12-11);
 - on 2026-12-13, the choices below:
-  1. PJM is one region (buses 124, 125, 132, 134, 138), and the lines inside it stay unrated. ISO-NE is buses 21, 29
-     and 35; IESO is buses 100, 102 and 103. Hydro-Québec stays a Source. Replaced on 2026-12-14: PJM is split into
-     GenX's two regions, PJM_East (buses 124 and 125) and PJM_Rest (132, 134 and 138). Juniata (132) has no tie to New
-     York, so its share of load and capacity is 0. One interface on the six branches between the two regions' buses
-     limits their flow to GenX's line from PJM_East to PJM_Rest: 9,980 MW existing plus what the GenX solution builds
-     (798 MW in the least-cost solution and in every MGA solution of inputs_p3). The lines inside each region stay
-     unrated. ny-load-model's release data-2026-12-14 gives the two regions' load (PJM's total split by PJM_East's
-     share, with no PJM column).
+  1. PJM is one region (buses 124, 125, 132, 134, 138), and the lines inside it stay unrated. ISO-NE is buses 21, 29 and
+     35; IESO is buses 100, 102 and 103. Hydro-Québec stays a Source. Replaced on 2026-12-14: PJM is split into GenX's
+     two regions, PJM_East (buses 124 and 125) and PJM_Rest (132, 134 and 138). Juniata (132) has no tie to New York, so
+     its share of load and capacity is 0. One interface on the six branches between the two regions' buses limits the
+     flow from PJM_East to PJM_Rest to the capacity of GenX's line between them: 9,980 MW existing plus what the GenX
+     solution builds (798 MW in the least-cost solution and in every MGA solution of inputs_p3). The lines inside each
+     region stay unrated. ny-load-model's release data-2026-12-14 gives the two regions' load (PJM's total split by
+     PJM_East's share, with no PJM column).
   2. Load can go unserved at the external buses, at the same penalty as New York's, and that shedding is reported
      separately from New York's.
   3. Neighbor storage is included, because ACORN's storage builder works at the external buses unchanged.
