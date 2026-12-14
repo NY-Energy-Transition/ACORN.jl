@@ -377,7 +377,8 @@ df_hydro_large = filter(row -> !row.is_small, df_hydro)
 
 # With hydro_energy_periods, a unit with a column in hydro_periods_<YEAR>.csv has an energy per period (its series
 # times Pmax, summed over the period) and runs up to Pmax in any hour; Pmax is raised, if needed, to the unit's largest
-# period mean, so that every period's energy can be produced. Its hourly shares are set after the load is built.
+# period mean, so that every period's energy can be produced. It is a HydroTurbine fed by a HydroReservoir
+# (src/hydro_periods.jl) whose inflow is set after the load is built.
 hydro_periods = hydro_energy_periods ?
     read_hydro_periods(joinpath(ENV["TIMESERIES_DIR"], "hydro_periods_$(sim_year).csv"), string.(df_hydro_large.Name)) :
     Dict{String, Vector{Int}}()
@@ -399,13 +400,17 @@ end
 for hy in eachrow(df_hydro_large)
     bus = first(get_components(x -> PSY.get_number(x) == hy.bus_id, Bus, sys))
     name = string(hy.Name)
-    periods = haskey(hydro_energy, name)
-    re_ts = periods ? ones(8760) : Float64.(hydro_ts[!, Symbol(name)])
     op_cost = HydroGenerationCost(;
         variable=FuelCurve(; value_curve=LinearCurve(3.0), fuel_cost=1.0), fixed=0.0)
-    _add_hydro(sys, bus;
-        name=name, pmin=0.0, pmax=hydro_cap[name], ramp_rate=hydro_cap[name],
-        cost=op_cost, pm=PrimeMovers.HY, ts=re_ts, budget=periods ? nothing : re_ts)
+    if haskey(hydro_energy, name)
+        # The reservoir holds at most a period's energy, the most it can gain before a period's end empties it
+        _add_hydro_reservoir(sys, bus; name=name, pmax=hydro_cap[name], cost=op_cost,
+                             storage_max=maximum(en for (_, en) in values(hydro_energy[name])))
+    else
+        _add_hydro(sys, bus;
+            name=name, pmin=0.0, pmax=hydro_cap[name], ramp_rate=hydro_cap[name],
+            cost=op_cost, pm=PrimeMovers.HY, ts=Float64.(hydro_ts[!, Symbol(name)]))
+    end
 end
 println("  Added $(nrow(df_hydro_large)) large hydro generators")
 
@@ -602,8 +607,9 @@ println("  Added $(length(bus_load)) loads")
 
 # --- Energy periods for large hydro (hydro_energy_periods; src/hydro_periods.jl) ---
 # Each period's energy is split across its hours by peak shaving against New York's net load (load less available wind
-# and utility-scale solar), one unit after another, the largest first. The split is the unit's hydro_budget series: each
-# daily step may use, within its first day, at most that day's share, in any hours up to Pmax.
+# and utility-scale solar), one unit after another, the largest first. Each step's share of a period flows into the
+# unit's reservoir in the step's first hour of the period ("inflow", as a fraction of the reservoir's maximum level),
+# and the reservoir empties at each period's end ("level_limit", 0 in the period's last hour).
 hydro_available = Dict{String, Vector{Float64}}()
 hydro_period_table = DataFrame(unit=String[], period=Int[], hours=Int[], energy_mwh=Float64[], pmax_mw=Float64[])
 if hydro_energy_periods
@@ -622,9 +628,12 @@ if hydro_energy_periods
         end
         net .-= share
         hydro_available[name] = share
-        PSY.add_time_series!(sys, get_component(HydroDispatch, sys, name),
-            PSY.SingleTimeSeries("hydro_budget", TimeArray(TIMESTAMPS_2019, share ./ hydro_cap[name]),
-                                 scaling_factor_multiplier=PSY.get_max_active_power))
+        reservoir = get_component(PSY.HydroReservoir, sys, name)
+        emax = PSY.get_storage_level_limits(reservoir).max
+        PSY.add_time_series!(sys, reservoir, PSY.SingleTimeSeries("inflow",
+            TimeArray(TIMESTAMPS_2019, period_inflow(share, hydro_periods[name], interval) ./ emax)))
+        PSY.add_time_series!(sys, reservoir, PSY.SingleTimeSeries("level_limit",
+            TimeArray(TIMESTAMPS_2019, level_limit(hydro_periods[name]))))
     end
     println("  Large hydro on energy periods: $(join(sort(collect(keys(hydro_energy))), ", ")) " *
             "($(nrow(hydro_period_table)) periods)")
@@ -775,10 +784,17 @@ set_device_model!(template_uc, DeviceModel(Transformer2W, StaticBranch; duals=br
 set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_duals))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
-set_device_model!(template_uc, hydro_energy_periods ?
-    DeviceModel(HydroDispatch, HydroDispatchRunOfRiverBudget;
-                attributes=Dict{String, Any}("hydro_budget_interval" => Hour(interval))) :
-    DeviceModel(HydroDispatch, HydroDispatchRunOfRiver))
+set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
+if hydro_energy_periods
+    # Large hydro on energy periods (src/hydro_periods.jl): turbines on reservoirs whose level is energy, with no
+    # target at the end of the horizon; ACORNProblem adds the level limit, whose series is "level_limit"
+    level_series = PSI.get_default_time_series_names(PSY.HydroReservoir, HydroEnergyModelReservoir)
+    level_series[HydroLevelLimitParameter] = "level_limit"
+    set_device_model!(template_uc, PSY.HydroTurbine, HydroTurbineEnergyDispatch)
+    set_device_model!(template_uc, DeviceModel(PSY.HydroReservoir, HydroEnergyModelReservoir;
+        attributes=Dict{String, Any}("energy_target" => false, "hydro_budget" => false),
+        time_series_names=level_series))
+end
 # One model per interface, so the internal interfaces and the corridors can differ in slack and formulation
 set_interface_models!(template_uc, sys; dynamic=transmission_ratings == "dynamic",
                       internal_slack=internal_slack, duals=price_duals)
@@ -787,7 +803,7 @@ set_service_model!(template_uc,
 
 models = SimulationModels(
     decision_models=[
-        DecisionModel(
+        DecisionModel{hydro_energy_periods ? ACORNProblem : PSI.GenericOpProblem}(
             template_uc,
             sys,
             name="UC",
@@ -866,7 +882,7 @@ if neighbors !== nothing
     end
 end
 export_curtailment(results_uc, results_path; renewable_units=renewable_units, behind_meter=behind_meter,
-                   hydro_available=hydro_available)
+                   hydro_available=hydro_available, base_power=base_power)
 shed_units === nothing || CSV.write(joinpath(results_path, "shed_units.csv"), shed_units)
 hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.csv"), hydro_period_table)
 price_duals && write_price_inputs(ptdf, sys, results_path)
