@@ -18,9 +18,10 @@ a sequence of optimization problems that minimize operating cost, each looking `
 `interval` hours after the one before (both set in `simulation.json`).
 
 - Network: the reduced NYgrid network from nygrid2sienna, with a DC power flow (PTDF). Lines inside New York have no
-  rating of their own; flows inside the state are limited by the 11 NYISO interfaces (`IF_1` to `IF_11`). The border
-  branches to each neighbor except HQ also form an import corridor (`IF_<area>_corridor`), limited to the sum of that
-  neighbor's tie limits.
+  rating of their own; flows inside the state are limited by the 11 NYISO interfaces (`IF_1` to `IF_11`). With the
+  neighbors as Sources (the default), the network ends at New York's border buses: the ISO-NE, PJM and IESO buses and
+  the branches to them are not built (`external_buses`). Where they are built, the border branches to each neighbor
+  except HQ also form an import corridor (`IF_<area>_corridor`), limited to the sum of that neighbor's tie limits.
 - Neighboring systems: PJM, NEISO, IESO and HQ, each a `Source` that imports and exports up to its tie limits, at the
   prices set in `simulation.json`. With the option `neighbors: "nodes"`, NEISO, PJM and IESO are instead load and
   generators on their external buses, joined to New York by the border branches and the links in `hvdc_config.csv`.
@@ -276,9 +277,9 @@ add MbedTLS_jll
   `test_run`.
 
 The remaining keys are optional, and each has the default given below. With every key at its default, the model is
-britols/sienna_ny's, except for the storage options (`storage_discharge_cost` and `storage_reservation`) and the cost
-of wind and solar, which is 0 $/MWh as in NYgrid (britols/sienna_ny's 1 $/MWh counts as a value of their output,
-which made wasting energy pay). `src/network_options.jl` describes the network options.
+britols/sienna_ny's, except for the storage options (`storage_discharge_cost` and `storage_reservation`), the network
+(`external_buses`) and the cost of wind and solar, which is 0 $/MWh as in NYgrid (britols/sienna_ny's 1 $/MWh counts
+as a value of their output, which made wasting energy pay). `src/network_options.jl` describes the network options.
 
 - `transmission_ratings`: `"static"` (default) or `"dynamic"`. `"dynamic"` scales the limits of the internal
   interfaces and the ratings of the lines that have their own rating (three border lines) by hourly ratios in
@@ -333,6 +334,11 @@ which made wasting energy pay). `src/network_options.jl` describes the network o
   Only New York's load, wind and solar set the reserve requirements, and only New York's units provide reserves. It
   needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
   `docs/neighbors.md` describes the inputs and outputs.
+- `external_buses`: `false` (default) or `true`, for `neighbors: "sources"`; `"nodes"` always builds the external
+  buses. `true` builds the ISO-NE, PJM and IESO buses, the branches to them and the corridors, as britols/sienna_ny
+  does. Nothing is injected at those buses when the Sources sit on New York's, so their branches carry only loop flow
+  from New York's own dispatch, and the lowest of NYgrid's ratings on the border branches (29-37 at 200 MW, 66-134 at
+  315 MW and 48-100 at 450 MW) then limit transfers inside New York, such as from Niagara to New York City.
 
 ### Time series
 

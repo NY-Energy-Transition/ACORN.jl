@@ -20,14 +20,21 @@ which import up to `if_max_mw` at the price `interconnect_prices[interface]` and
 | HQ_D, HQ_J | 48 (D), 81 (J) | -1250 to 1250 each | none |
 | NEISO_HVDC, PJM_HVDC_Neptune, PJM_HTP_VFT | 80 (K), 79 (K), 81 (J) | -530 to 530, -660 to 660, -1320 to 1320 | none |
 
-The external buses (ISO-NE 21, 29, 35; IESO 100, 102, 103; PJM 124, 125, 132, 134, 138) have no load or generators,
-and the lines between them are unrated. They carry only flow that leaves New York at one border branch and returns at
-another. The border branches of each `interface` form a corridor interface (`IF_NEISO_corridor`, `IF_IESO_corridor`,
-`IF_PJM_corridor`), limited to the sum of the limits of that interface's Sources that list border branches. The HVDC
-Sources list none, so `IF_PJM_corridor` is limited to -2975 to 2975 MW. The links in `hvdc_config.csv`
-(NPX1385CSC 21-80, Neptune 124-79, HTP and VFT 125-81; VFT is an AC variable frequency transformer) are not built; the
-three HVDC Sources stand in for them. With `tie_limits: "hourly"`, each Source's limits follow
-`tie_limits_<year>.csv`, which ny-energy-transition (the paper's meta-repository) writes from a GenX solution.
+The external buses (ISO-NE 21, 29, 35; IESO 100, 102, 103; PJM 124, 125, 132, 134, 138) and the branches to them are not
+built by default. With `external_buses: true` they are, as in britols/sienna_ny. They then have no load or generators,
+and the lines between them are unrated, so they carry only flow that leaves New York at one border branch and returns at
+another. NYgrid rates the branches to the external buses, and the three lowest ratings (29-37 at 200 MW, 66-134 at 315
+MW and 48-100 at 450 MW) let that loop flow limit transfers inside New York: of 1 MW moved from Niagara (bus 55) to New
+York City (bus 82), 0.16 MW crosses 66-134 into PJM and 0.04 MW crosses 29-37 into ISO-NE. In the GenX solution `max23`
+with 2014 weather, 29-37 was at its rating in 96% of the year's hours and 66-134 in 77%. On 22 April, Niagara produced
+10.5 GWh with the external buses, 14.6 GWh without them and 29.2 GWh with the three ratings removed; the last lets about
+1 GW of loop flow (the mean on 22 April) through PJM and ISO-NE, outside New York's interfaces. The border branches of
+each `interface` form a corridor interface (`IF_NEISO_corridor`, `IF_IESO_corridor`, `IF_PJM_corridor`), limited to the
+sum of the limits of that interface's Sources that list border branches; it is built only with the external buses, where
+its flow, the net flow into a region with no injections, is always zero. The links in `hvdc_config.csv` (NPX1385CSC
+21-80, Neptune 124-79, HTP and VFT 125-81; VFT is an AC variable frequency transformer) are not built; the three HVDC
+Sources stand in for them. With `tie_limits: "hourly"`, each Source's limits follow `tie_limits_<year>.csv`, which
+ny-energy-transition (the paper's meta-repository) writes from a GenX solution.
 
 ## The option `"neighbors": "nodes"`
 
@@ -153,6 +160,14 @@ Before the simulation is built, each `"nodes"` run prints the flow into New York
 thermal units together met its mean load, each in proportion to its capacity (its wind, solar, hydro and storage are
 left out), and warns when a flow exceeds half the branch's rating. For the first test fleet it gave -6593 MW on 75-124
 (6593 MW from New York into PJM; rated 2000 MW); for the split fleet, 0 MW on every branch.
+
+The reverse also holds: a transfer inside New York flows partly through the neighbors, so the border branches'
+ratings apply to that loop flow together with the interchange. With `"nodes"` the neighbors' generators can be
+redispatched to offset it, at the difference in their costs, but the ratings still bind. On 22 April with 2014 weather
+(the GenX least-cost run, the hydro and cost options of 2026-12-14), 66-134 was at its rating in all 24 hours, both
+with `"nodes"` and with `"sources"` and the external buses; its dual averaged 1.7 $/MWh with `"nodes"` and 95 $/MWh
+with `"sources"`. With `"nodes"`, 29-37 was at its rating in 21 hours and 48-100 in 13. NYgrid prices each
+region's generators at that region's LBMP, so the offset costs it nothing.
 
 ## Decisions
 
