@@ -22,19 +22,20 @@ which import up to `if_max_mw` at the price `interconnect_prices[interface]` and
 
 The external buses (ISO-NE 21, 29, 35; IESO 100, 102, 103; PJM_East 124, 125; PJM_Rest 132, 134, 138) and the branches
 to them are not built by default. With `external_buses: true` they are, as in britols/sienna_ny. They then have no load
-or generators, and the lines between them are unrated, so they carry only flow that leaves New York at one border branch
-and returns at another. NYgrid rates the branches to the external buses, and the three lowest ratings (29-37 at 200 MW,
-66-134 at 315 MW and 48-100 at 450 MW) let that loop flow limit transfers inside New York: of 1 MW moved from Niagara
-(bus 55) to New York City (bus 82), 0.16 MW crosses 66-134 into PJM and 0.04 MW crosses 29-37 into ISO-NE. In the GenX
-solution `max23` with 2014 weather, 29-37 was at its rating in 96% of the year's hours and 66-134 in 77%. On 22 April,
-Niagara produced 10.5 GWh with the external buses, 14.6 GWh without them and 29.2 GWh with the three ratings removed;
-the last lets about 1 GW of loop flow (the mean on 22 April) through PJM and ISO-NE, outside New York's interfaces. The
-border branches of each `interface` form a corridor interface (`IF_NEISO_corridor`, `IF_IESO_corridor`,
-`IF_PJM_corridor`), limited to the sum of the limits of that interface's Sources that list border branches; it is built
-only with the external buses, where its flow, the net flow into a region with no injections, is always zero. The links
-in `hvdc_config.csv` (NPX1385CSC 21-80, Neptune 124-79, HTP and VFT 125-81; VFT is an AC variable frequency transformer)
-are not built; the three HVDC Sources stand in for them. With `tie_limits: "hourly"`, each Source's limits follow
-`tie_limits_<year>.csv`, which ny-energy-transition (the paper's meta-repository) writes from a GenX solution.
+or generators, and the lines between them are unrated (`IF_14` limits the six between PJM_East and PJM_Rest together),
+so they carry only flow that leaves New York at one border branch and returns at another. NYgrid rates the branches to
+the external buses, and the three lowest ratings (29-37 at 200 MW, 66-134 at 315 MW and 48-100 at 450 MW) let that loop
+flow limit transfers inside New York: of 1 MW moved from Niagara (bus 55) to New York City (bus 82), 0.16 MW crosses
+66-134 into PJM and 0.04 MW crosses 29-37 into ISO-NE. In the GenX solution `max23` with 2014 weather, 29-37 was at its
+rating in 96% of the year's hours and 66-134 in 77%. On 22 April, Niagara produced 10.5 GWh with the external buses,
+14.6 GWh without them and 29.2 GWh with the three ratings removed; the last lets about 1 GW of loop flow (the mean on 22
+April) through PJM and ISO-NE, outside New York's interfaces. The border branches of each `interface` form a corridor
+interface (`IF_NEISO_corridor`, `IF_IESO_corridor`, `IF_PJM_corridor`), limited to the sum of the limits of that
+interface's Sources that list border branches; it is built only with the external buses, where its flow, the net flow
+into a region with no injections, is always zero. The links in `hvdc_config.csv` (NPX1385CSC 21-80, Neptune 124-79, HTP
+and VFT 125-81; VFT is an AC variable frequency transformer) are not built; the three HVDC Sources stand in for them.
+With `tie_limits: "hourly"`, each Source's limits follow `tie_limits_<year>.csv`, which ny-energy-transition (the
+paper's meta-repository) writes from a GenX solution.
 
 ## The option `"neighbors": "nodes"`
 
@@ -154,20 +155,20 @@ Outputs, besides the usual files:
 
 ## Placement of load and generators inside a region
 
-The lines inside each region are unrated, but paths through New York run in parallel with them, so a transfer between
-two buses of one region flows partly over New York's border branches. From the network's power transfer distribution
-factors (PTDF, computed 2026-12-13): of 1 MW moved from bus 124 to bus 138 inside PJM (now from PJM_East to PJM_Rest),
-0.70 MW passes through New York, entering on 75-124 (0.34 MW) and 66-134 (0.36 MW) and leaving on 67-138 (rated 660 MW).
-Of 1 MW moved from bus 29 to bus 35 inside ISO-NE, 0.33 MW crosses 29-37 (rated 200 MW), and of 1 MW moved from bus 100
-to bus 102 inside IESO, 0.40 MW crosses 48-100 (rated 450 MW). Where a region's generators are at different buses from
-its load, the model has to dispatch them so that these flows stay within the branch ratings, or shed load in the
-neighbor, in New York or both.
+The lines inside each neighbor are unrated (`IF_14` limits the six between PJM_East and PJM_Rest together), but paths
+through New York run in parallel with them, so a transfer between two buses of one neighbor flows partly over New York's
+border branches. From the network's power transfer distribution factors (PTDF, computed 2026-12-13): of 1 MW moved from
+bus 124 (PJM_East) to bus 138 (PJM_Rest), 0.70 MW passes through New York, entering on 75-124 (0.34 MW) and 66-134 (0.36
+MW) and leaving on 67-138 (rated 660 MW). Of 1 MW moved from bus 29 to bus 35 inside ISO-NE, 0.33 MW crosses 29-37
+(rated 200 MW), and of 1 MW moved from bus 100 to bus 102 inside IESO, 0.40 MW crosses 48-100 (rated 450 MW). Where a
+region's generators are at different buses from its load, the model has to dispatch them so that these flows stay within
+the branch ratings, or shed load in the neighbor, in New York or both.
 
-In a 3-day test (the GenX least-cost run, the first three days of weather year 1983 on the 2019 calendar) with a
-synthetic fleet that put 75 of PJM's 77 GW of thermal capacity at buses 132, 134 and 138 while 45% of PJM's load was
-at bus 124, PJM shed 955 GWh and New York's zones C and A shed 129 GWh; how that shedding splits between PJM and New
-York may depend on the solver (see the open questions). With the same fleet split over each region's buses by the
-load shares, no load was shed.
+In a 3-day test before PJM was split (the GenX least-cost run, the first three days of weather year 1983 on the 2019
+calendar) with a synthetic fleet that put 75 of PJM's 77 GW of thermal capacity at buses 132, 134 and 138 while 45% of
+PJM's load was at bus 124, PJM shed 955 GWh and New York's zones C and A shed 129 GWh; how that shedding splits between
+PJM and New York may depend on the solver (see the open questions). With the same fleet split over each region's buses
+by the load shares, no load was shed.
 
 Before the simulation is built, each `"nodes"` run prints the flow into New York on each border branch if the region's
 thermal units together met its mean load, each in proportion to its capacity (its wind, solar, hydro and storage are
@@ -192,11 +193,11 @@ By Vivek:
 - neighbor load is scaled by New York's monthly load growth (2026-12-11);
 - on 2026-12-13, the choices below:
   1. PJM is one region (buses 124, 125, 132, 134, 138), and the lines inside it stay unrated. ISO-NE is buses 21, 29
-     and 35; IESO is buses 100, 102 and 103. Hydro-Québec stays a Source. Replaced on 2026-12-14: PJM is GenX's two
-     regions, PJM_East (buses 124 and 125) and PJM_Rest (132, 134 and 138; Juniata, 132, has no tie to New York, so
-     its load and capacity share is 0), and the flow between them is limited to GenX's line between them, 9,980 MW
-     existing plus what the GenX solution builds (798 MW in the least-cost solution and in every MGA solution of
-     inputs_p3), as one interface on the six branches between the two regions' buses. The lines inside each region stay
+     and 35; IESO is buses 100, 102 and 103. Hydro-Québec stays a Source. Replaced on 2026-12-14: PJM is split into
+     GenX's two regions, PJM_East (buses 124 and 125) and PJM_Rest (132, 134 and 138). Juniata (132) has no tie to New
+     York, so its share of load and capacity is 0. One interface on the six branches between the two regions' buses
+     limits their flow to GenX's line from PJM_East to PJM_Rest: 9,980 MW existing plus what the GenX solution builds
+     (798 MW in the least-cost solution and in every MGA solution of inputs_p3). The lines inside each region stay
      unrated. ny-load-model's release data-2026-12-14 gives the two regions' load (PJM's total split by PJM_East's
      share, with no PJM column).
   2. Load can go unserved at the external buses, at the same penalty as New York's, and that shedding is reported
