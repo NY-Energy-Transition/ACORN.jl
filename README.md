@@ -280,7 +280,10 @@ britols/sienna_ny's. `src/network_options.jl` describes each option.
   `interface_ratings_<YEAR>.csv` and `line_ratings_<YEAR>.csv` (in `time_series/<CLIMATE_SCENARIO>`, from
   `preprocessing/make_ratings.py`).
 - `tie_limits`: `"static"` (default) or `"hourly"`. `"hourly"` sets hourly tie limits (import and export caps per
-  Source) from `tie_limits_<YEAR>.csv` (MW columns `<Source>_import` and `<Source>_export`).
+  Source) from `tie_limits_<YEAR>.csv` (MW columns `<Source>_import` and `<Source>_export`). With
+  `neighbors: "nodes"`, which builds no Sources for ISO-NE, PJM and IESO, the file's columns for those Sources cap the
+  flows on the regions' border branches and links, with a slack at `interface_penalty` (the `Ties_*` interfaces in
+  `docs/neighbors.md`).
 - `export_price`: what an export earns, in $/MWh (default 0.01, so the model exports only output it cannot use in NY).
   The run warns if it is above the cheapest import price, because the model could then import power and export it
   again for a profit, to the same neighbor or another, up to the tie limits and transmission limits.

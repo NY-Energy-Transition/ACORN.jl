@@ -217,11 +217,11 @@ function PSI.construct_service!(
     return
 end
 
-# HVDC links in an interface. A TransmissionInterface's contributing devices must be AC branches, so the links of an
-# interface (with their directions) are listed here by interface name (add_tie_caps! in neighbors.jl), and this method,
-# more specific than PSI's (PTDFPowerModel only), adds their flows to the interface's expression after PSI has added
-# the AC branches'. An interface with links only lists one AC branch with direction 0, which PSI's method is skipped
-# for. With no interface listed, the method is PSI's.
+# HVDC links in an interface. Under PTDF, PSI 0.33.5 sums an interface's flow from its branches' PTDFBranchFlow
+# expressions, which a link does not have, so the links of an interface (with their directions) are listed here by
+# interface name (add_tie_caps! in neighbors.jl), and this method, more specific than PSI's (PTDFPowerModel only), adds
+# their flows to the interface's expression after PSI has added the AC branches'. An interface with links only lists
+# one AC branch with direction 0, and PSI's method is skipped for it. With no interface listed, the method is PSI's.
 const INTERFACE_LINKS = Dict{String, Vector{Pair{String, Float64}}}()
 
 function PSI.add_to_expression!(

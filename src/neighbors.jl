@@ -288,9 +288,10 @@ its caps. Positive flow is into New York. Each interface's static limits are its
 limits are attached as fractions of them (VariableMaxInterfaceFlow); a violation takes a slack at `penalty`, as the
 corridors' do. Returns each interface's hourly limits in MW, name => (lb, ub).
 
-A TransmissionInterface holds only AC branches (PowerSystems 5.5: `supports_services` is false for a
-TwoTerminalGenericHVDCLine), so a link interface lists one of the region's border branches with direction 0 as its
-contributing device, and the links' flows are added to its expression from `INTERFACE_LINKS` (network_options.jl).
+Under the PTDF network model, PowerSimulations 0.33.5 sums an interface's flow from its branches' PTDF flows
+(PTDFBranchFlow), which a link does not have, so the links are not contributing devices: their flows are added to the
+interface's expression from `INTERFACE_LINKS` (network_options.jl), and a link interface lists one of the region's
+border branches with direction 0 to pass PowerSimulations' check that an interface has a contributing device.
 """
 function add_tie_caps!(sys, df_ext, caps, penalty)
     area(b) = PSY.get_name(PSY.get_area(b))
