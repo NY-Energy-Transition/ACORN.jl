@@ -13,6 +13,7 @@ platforms; only the launcher differs.
 | status | `collect.py` | done, failed and missing jobs, the indices to resubmit, a table of summaries |
 | image | `Dockerfile`, `.github/workflows/batch-image.yml` | Julia 1.12.6 with the Manifest precompiled, plus Python |
 | SLURM | `slurm/submit.sh`, `slurm/job.sbatch`, `sites/*.env` | array jobs on Hopper or Spiedie |
+| progress | `slurm/status.sh` | the step each task of a SLURM array has reached, and which are stuck in their startup |
 | AWS | `aws/stack.yaml`, `aws/submit.sh` | AWS Batch on Spot instances, S3 for inputs and results |
 
 ## Spec and manifest
@@ -107,6 +108,38 @@ model, packing) is overhead that every job repeats.
 
 To run without the image, set `CONTAINER_RUNTIME=none` in the environment or in the site file; jobs then use your own
 Julia 1.12 (from juliaup) and uv on the cluster.
+
+### Starting a batch
+
+Hopper's home folders hold the TGW data, the Julia packages in `~/.julia` and the runs' inputs, all on one file
+server. On 2026-12-13, 380 jobs (THROTTLE = 380, run without the image) started at once on Hopper's four EPYC nodes
+while 30 TGW extraction tasks were reading from the file server. Ten minutes later none had finished loading its
+modules, most likely because the file server was saturated, and the batch was cancelled. To keep a batch from stalling
+the file server:
+
+1. Don't start a batch while other jobs are reading heavily from the file server. Pass `submit.sh` a dependency
+   instead, so that the batch's first array waits until those jobs have ended:
+
+   ```
+   batch/slurm/submit.sh hopper manifest.csv --dependency=afterany:<job id>
+   ```
+
+2. Leave the stagger on. Each of an array's first THROTTLE tasks waits *i* × STAGGER seconds before loading its
+   modules, where *i* is its task number; STAGGER is 2 in `sites/hopper.env` and `sites/spiedie.env`. With
+   THROTTLE = 380 the first wave starts over about 13 minutes, and with THROTTLE = 30 over about a minute. Later tasks
+   start as earlier ones finish. `STAGGER=0` turns the stagger off.
+
+3. Check the first tasks a few minutes after they start:
+
+   ```
+   batch/slurm/status.sh hopper <array job id>
+   ```
+
+   It counts the tasks at each step `job.sbatch` logs (its start line, the stagger wait, `modules loaded in N s`,
+   `job.py`'s `job <i>:` line, then `done` or `FAILED`) and lists those that have spent more than STALL minutes
+   (default 5) in their startup. If the first tasks are stuck, cancel the array with `scancel <array job id>`. With
+   THROTTLE = 380, the first tasks can be found stuck while most of the wave is still waiting, so cancelling then
+   spares the file server the rest of the wave's startup.
 
 ## AWS
 
