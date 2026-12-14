@@ -16,7 +16,7 @@ name = "base"
 
 [[variants]]
 name = "hard_interfaces"
-# IF_1 to IF_11 as hard limits, with load shed inside a zone when its imports are limited
+# IF_1 to IF_13 as hard limits, with load shed inside a zone when its imports are limited
 options = { internal_interface_slack = false, zonal_shedding = true }
 
 [[variants]]
