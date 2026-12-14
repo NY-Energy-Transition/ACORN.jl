@@ -42,12 +42,13 @@ Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, w
   tables of results written before results schema version 2.
 - ACORN's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
   gzipped above 5 MB, with `optimizer_stats.csv`, `timing.json` and `status.json`: 16 MB for the same year.
-- `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings) and
-  `log.txt.gz`.
-- either `DONE` (written last, with the objective and unserved energy) or `FAILED`: the last 40 log lines when the
-  simulation fails, the Python error when staging or packing fails, or `Terminated` when the scheduler stops the job
-  (time limit, `scancel`, Spot reclaim). A job killed outright for exceeding its memory leaves neither, and
-  `collect.py` counts it as not finished; its scratch folder also stays in the node's `/tmp`.
+- `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings, and Julia's peak
+  memory as `julia_peak_memory_gb`) and `log.txt.gz`.
+- either `DONE` (written last, with the objective, unserved energy and Julia's peak memory) or `FAILED`: Julia's exit
+  code, run status and peak memory, then the last 40 log lines, when the simulation fails; the Python error when
+  staging or packing fails; or `Terminated` when the scheduler stops the job (time limit, `scancel`, Spot reclaim). A
+  job killed outright for exceeding its memory leaves neither, and `collect.py` counts it as not finished; its scratch
+  folder also stays in the node's `/tmp`.
 
 ```python
 import xarray as xr

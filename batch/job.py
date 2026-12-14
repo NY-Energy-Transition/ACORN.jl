@@ -29,14 +29,17 @@ Steps:
   3. Run src/FULL_SIMULATION.jl.
   4. Pack the results (batch/pack_results.py).
   5. Copy them to RESULTS_ROOT/<out>/ with job.json and log.txt.gz.
-  6. Write DONE last, with the objective and unserved energy (with neighbors "nodes", the neighbors' apart from New
-     York's).
+  6. Write DONE last, with the objective, unserved energy (with neighbors "nodes", the neighbors' apart from New
+     York's) and Julia's peak memory.
 
 A job whose DONE exists is skipped unless --force, so a batch can be resubmitted whole after failures; --force deletes
 the old DONE first. A failed job leaves FAILED instead: the last 40 log lines if the simulation failed, the Python
 error if staging or packing failed, or "Terminated" if the scheduler stopped it with SIGTERM (time limit,
-cancellation, Spot reclaim). A job killed outright, as for exceeding its memory, leaves neither, nor does it delete
-its scratch folder.
+cancellation, Spot reclaim). A job killed outright leaves neither, nor does it delete its scratch folder.
+
+job.json and DONE record Julia's peak resident memory as julia_peak_memory_gb, in GB of 2^30 bytes (from getrusage).
+When the simulation fails, the first line of FAILED gives it too, also when Julia was killed for exceeding its memory
+and job.py survived to write FAILED. A FAILED written for a staging or packing error has no peak.
 """
 import argparse
 import csv
@@ -44,6 +47,7 @@ import gzip
 import json
 import os
 import platform
+import resource
 import shlex
 import shutil
 import signal
@@ -122,6 +126,13 @@ def stage(row, data_url, work):
     return config, sources
 
 
+def child_peak_memory_gb():
+    """The largest peak resident memory of this process's finished children, in GB. getrusage counts a child killed
+    by a signal too, so this is Julia's peak even when it was killed for exceeding its memory."""
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    return round(peak * (1 if sys.platform == "darwin" else 1024) / 2**30, 3)   # bytes on macOS, KiB on Linux
+
+
 def run_julia(row, config, work, code_root):
     year = int(row["year"])
     solver = row["solver"] if row["solver"] != "site" else os.environ.get("SOLVER_DEFAULT", "highs")
@@ -136,10 +147,11 @@ def run_julia(row, config, work, code_root):
                                                                str(sim), str(year)]
     with open(work / "log.txt", "w") as log:
         code = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+    peak_gb = child_peak_memory_gb()
     results = work / "output" / str(year)          # docs/outputs.md
     status = json.loads((results / "status.json").read_text()).get("run_status") \
         if (results / "status.json").exists() else None
-    return code, status, results, solver, threads
+    return code, status, results, solver, threads, peak_gb
 
 
 def summary(results):
@@ -210,12 +222,12 @@ def main(argv=None):
     try:
         config, sources = stage(row, data_url, work)
         info["series_sources"] = sources
-        code, status, results, solver, threads = run_julia(row, config, work, code_root)
-        info.update(julia_exit=code, run_status=status, solver=solver, threads=threads)
+        code, status, results, solver, threads, peak_gb = run_julia(row, config, work, code_root)
+        info.update(julia_exit=code, run_status=status, solver=solver, threads=threads, julia_peak_memory_gb=peak_gb)
         packed = work / "packed"
         if status == "SUCCESSFULLY_FINALIZED" and code == 0:
             info["pack"] = pack(results, packed, os.environ.get("PACK_FLOAT32") == "1")
-            info["summary"] = summary(results)
+            info["summary"] = {**summary(results), "julia_peak_memory_gb": peak_gb}
         else:
             packed.mkdir()
         with open(work / "log.txt", "rb") as f, gzip.open(packed / "log.txt.gz", "wb") as g:
@@ -230,8 +242,9 @@ def main(argv=None):
             print(f"  done in {info['elapsed_min']} min: {info.get('summary')}")
             return 0
         tail = (work / "log.txt").read_text(errors="replace").splitlines()[-40:]
-        fs.pipe(f"{dest}/FAILED", "\n".join([f"julia exit {code}, run status {status}"] + tail).encode())
-        print(f"  FAILED: julia exit {code}, run status {status}; last log lines:\n" + "\n".join(tail))
+        head = f"julia exit {code}, run status {status}, peak memory {peak_gb} GB"
+        fs.pipe(f"{dest}/FAILED", "\n".join([head] + tail).encode())
+        print(f"  FAILED: {head}; last log lines:\n" + "\n".join(tail))
         return 1
     except Exception as e:
         fs.makedirs(dest, exist_ok=True)
