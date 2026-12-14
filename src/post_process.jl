@@ -305,7 +305,10 @@ dispatch. Distributed solar and small hydro are not dispatched: FULL_SIMULATION.
 before the optimization. In hours when they exceed a zone's gross load, every bus load in the zone is clamped at 0
 and the excess is lost. `behind_meter` maps each zone to two 8760-hour MW vectors, `available` (the zone's distributed
 solar and small hydro) and `dropped` (the part lost to the clamp); the rows built from it have type "behind_meter",
-with dispatched = available - dropped.
+with dispatched = available - dropped. A large hydro unit on energy periods (`hydro_available`, a map from unit name
+to its 8760-hour MW share of its periods' energy) is available up to that share instead, and its hourly curtailment
+is the share minus its dispatch: negative in hours that used energy shifted from other hours of the same day, so that
+the curtailment summed over a day or longer is the energy left unused.
 
 - `curtailment_by_unit.csv`: per unit, type, zone, bus, Pmax (MW), available, dispatched and curtailed MWh, hours with
   curtailment and the curtailed share of available energy;
@@ -316,7 +319,8 @@ with dispatched = available - dropped.
 
 `renewable_units`: unit, type, zone, bus, pmax_mw for the wind, utility-scale solar and large hydro units.
 """
-function export_curtailment(res, path; renewable_units, behind_meter=nothing)
+function export_curtailment(res, path; renewable_units, behind_meter=nothing,
+                            hydro_available=Dict{String, Vector{Float64}}())
     none = DataFrame(DateTime=DateTime[], name=String[], available_mw=Float64[], dispatched_mw=Float64[])
     parts = [(_read_long(res, "ActivePowerTimeSeriesParameter__$(T)"), _read_long(res, "ActivePowerVariable__$(T)"))
              for T in ("RenewableDispatch", "HydroDispatch")]
@@ -326,6 +330,10 @@ function export_curtailment(res, path; renewable_units, behind_meter=nothing)
     info = Dict(r.unit => r for r in eachrow(renewable_units))
     d = filter(r -> haskey(info, r.name), d)
     d.curtailed_mw = max.(d.available_mw .- d.dispatched_mw, 0.0)
+    for i in findall(n -> haskey(hydro_available, n), d.name)
+        d.available_mw[i] = hydro_available[d.name[i]][_hour_index(d.DateTime[i])]
+        d.curtailed_mw[i] = d.available_mw[i] - d.dispatched_mw[i]
+    end
     d.type = [info[n].type for n in d.name]
     d.zone = [info[n].zone for n in d.name]
 
