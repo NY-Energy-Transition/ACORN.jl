@@ -19,22 +19,20 @@ A run writes each simulated year to one folder:
 <RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/
 ```
 
-where `<batch>` is the batch spec's `name`, for example `current_policy` for the runs of GenX's Current Policy case.
+where `<batch>` is the batch spec's `name`: `test_run_options` for `batch/examples/test_run.toml`, or a name such as
+`current_policy` for a batch of GenX's Current Policy portfolios.
 
 PowerSimulations works in a staging folder beside the year's folder, `<OUTPUT_DIR>/.<year>.partial/`. When the run has
 written every output, it moves them into `<OUTPUT_DIR>/<year>/`, replacing an earlier run of that year, and deletes the
-staging folder with PowerSimulations' data store. A run that fails leaves the earlier results in place and the
-staging folder for inspection. A run refuses to start if `<OUTPUT_DIR>/<year>/` exists, isn't empty and has no
-`timing.json`, so that it never deletes a folder it didn't write.
-
-Until version 1, results were in `runs/<run>/output/<year>/<run>_<year>/results/`, and PowerSimulations added `-2`,
-`-3`, ... to `<run>_<year>` when a year was run again.
+staging folder with PowerSimulations' data store. A run that fails leaves the earlier results in place and the staging
+folder for inspection. A run stops with an error before building the system if `<OUTPUT_DIR>/<year>/` exists, isn't
+empty and has no `timing.json`, so that it never deletes a folder it didn't write.
 
 ## Files
 
-Times are the hours of ACORN's 2019 calendar, which every input series uses (`DateTime`, one row per simulated hour).
-Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are A to K; with `neighbors: "nodes"`,
-the neighbor regions are ISONE, PJM and IESO.
+Times are 2019 timestamps whatever the simulated year (`DateTime`, one row per simulated hour), since ACORN labels every
+input series with 2019 timestamps. Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are
+A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM and IESO.
 
 | File | Written | One row per | Columns |
 |---|---|---|---|
@@ -44,12 +42,12 @@ the neighbor regions are ISONE, PJM and IESO.
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
 | `branches.csv` | always | branch | `branch`, `kind`, `from_bus`, `to_bus`, `from_zone`, `to_zone`, `rating_mw`, `hourly_rating`, `hours_at_limit` |
 | `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus |
-| `zone_flows.csv` | always | hour | `DateTime`, then one column per joined pair of zones or regions, `<from>-><to>`: net flow from the first to the second |
-| `ties.csv` | always | hour and Source | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` |
+| `zone_flows.csv` | always | hour | `DateTime`, then one column per pair of zones or regions that a branch or link connects, `<from>-><to>`: net flow from the first to the second |
+| `ties.csv` | always | hour and `Source` | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` |
 | `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw`, `lb_mw`, `ub_mw`, `slack_up_mw`, `slack_down_mw` |
 | `unserved_by_zone.csv` | always | hour | `DateTime`, one column per NY zone (then per neighbor region), `reference_bus_unserved_mw`, `reference_bus_excess_mw` |
 | `unserved_by_bus.csv` | always | hour and shed unit, hours with shedding only | `DateTime`, `unit`, `bus`, `zone`, `shed_mw` |
-| `unserved_summary.csv` | always | NY zone, and the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
+| `unserved_summary.csv` | always | NY zone, plus one row for the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
 | `unserved_summary_neighbors.csv` | `neighbors: "nodes"` | neighbor region | as `unserved_summary.csv` |
 | `shed_units.csv` | `zonal_shedding` | shed unit | `unit`, `bus`, `zone`, `peak_load_mw` |
 | `co2_by_unit.csv` | always | fossil or hydrogen unit | `unit`, `zone`, `fuel`, `generation_mwh`, `fuel_mmbtu`, `co2_t` |
@@ -68,11 +66,12 @@ The docstrings of `export_network_flows` and `export_curtailment` (`src/post_pro
 
 PowerSimulations' own tables (its variables, auxiliary variables, parameters, duals and expressions) are in one NetCDF
 file, `results.nc`. Each table is one (time × component) array named `<key>_UC`, where `<key>` is PowerSimulations' name
-for the table, such as `ActivePowerVariable__ThermalStandard`, with characters other than letters, digits and
-underscores replaced by `_`. The array's components (units, branches or buses) are the coordinate `<array>_component`,
-and its attributes `key` and `kind` give PowerSimulations' key and the kind of table. A component without a value in an
-hour is NaN. A table that has no rows, or more columns than a time and a component, is written as `<key>_UC.csv`
-instead. The file's attributes give `schema_version`, `run_name` and `year`. In Python:
+for the table, such as `ActivePowerVariable__ThermalStandard`. Characters in the name other than letters, digits and
+underscores become `_`. The array's components (units, branches or buses) are its coordinate `<name>_component`, and the
+array's attributes `key` and `kind` give PowerSimulations' key and the kind of table (`variable`, `aux_variable`,
+`parameter`, `dual` or `expression`). A component without a value in an hour is NaN. A table with no rows, or with
+columns other than `DateTime`, `name` and `value`, is written as `<key>_UC.csv` instead. The file's attributes give
+`schema_version`, `run_name` and `year`. In Python, xarray reads each array as a (time × component) table:
 
 ```python
 import xarray as xr
@@ -81,11 +80,17 @@ ds["ActivePowerVariable__ThermalStandard_UC"].to_pandas()        # time x compon
 ```
 
 `scripts/psi_tables.py` reads a table in the long form PowerSimulations exports (`DateTime`, `name`, `value`), from
-`results.nc` or from the CSV files of version 1. In Julia, `NCDataset("results.nc")` reads the file and
-`ds["ActivePowerVariable__ThermalStandard_UC"][:, :]` an array, with NCDatasets' dimensions reversed (component × time).
+`results.nc`, from a `<key>_UC.csv` beside it, or from the CSV files of version 1. In Julia,
+`ds = NCDataset("results.nc")` opens the file and `ds["ActivePowerVariable__ThermalStandard_UC"][:, :]` reads one
+array as (component × time), since NCDatasets reverses the file's dimension order.
 
-In version 1, PowerSimulations' tables were CSV files, `<key>_UC.csv`, each with the columns `DateTime`, `name` and
-`value`, and a batch job packed them into `results.nc`.
+A batch job also writes `job.json`, `log.txt.gz`, and `DONE` or `FAILED` to its folder (`batch/README.md`), gzips the
+CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tables as float32.
 
-A batch job's folder also holds `job.json`, `log.txt.gz`, and `DONE` or `FAILED` (`batch/README.md`). The job gzips CSV
-files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tables as float32.
+## Changes
+
+Version 2 writes PowerSimulations' tables to `results.nc`. Version 1 wrote them as CSV files, `<key>_UC.csv`, in long
+form (`DateTime`, `name`, `value`), and a batch job packed them into `results.nc`.
+
+Version 1 replaced `runs/<run>/output/<year>/<run>_<year>/results/`, to which PowerSimulations added `-2`, `-3`, ...
+when a year was run again.
