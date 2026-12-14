@@ -70,13 +70,13 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
   `fuel_price_column` is empty (nuclear and hydrogen-fired units, which the fuel price file does not price) has a
   constant marginal cost of `COST_1` $/MWh. A missing `Pmin` is 0, and a missing `maxRamp10` sets the ramp limit to
   `Pmax` per minute, which does not bind in hourly steps.
-- Wind and solar: `RenewableDispatch` units with their capacity factors times `Pmax`, at 1 $/MWh, as New York's.
+- Wind and solar: `RenewableDispatch` units with their capacity factors times `Pmax`, at 0 $/MWh, as New York's.
 - Hydro: every row of `hydro_config.csv`, whatever its `is_small`, is a dispatchable run-of-river `HydroDispatch` unit
   with its capacity factors times `Pmax`, at 3 $/MWh, as New York's large hydro. (New York's small hydro is subtracted
   from its zones' load instead.)
 - Storage, if `storage_config.csv` exists: built by ACORN's storage builder unchanged, as New York's lithium-ion
   storage (`EnergyReservoirStorage`, `EndCap` MW, `EndEnergyCap` MWh, efficiency 0.92 each way, state of charge
-  between 10% and 100%, starting at 50%).
+  between 10% and 100%, starting at 50%, discharging at `storage_discharge_cost`).
 - Reserves: the Reg_Up requirement is 5% of New York's load and the Flex_Up requirement 10% of New York's available
   wind and solar, and only units at New York's buses can provide them.
 - Shedding: `"nodes"` needs `zonal_shedding: true`. A `Shed_<bus>` unit at each external load bus serves unserved
