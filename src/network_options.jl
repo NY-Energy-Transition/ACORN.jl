@@ -26,6 +26,8 @@
 #   neighbors                 "sources"* | "nodes"  "nodes" builds ISO-NE, PJM and IESO as load and generators at their
 #                             external buses (src/neighbors.jl, docs/neighbors.md) and the links of hvdc_config.csv;
 #                             only Hydro-Québec stays a Source. Needs zonal_shedding
+#   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
+#                             the branches to them and the corridors; "nodes" always builds them
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
@@ -76,18 +78,21 @@ end
 """
     attach_line_ratings!(sys, file)
 
-Attach the hourly derating of individual Lines ("dynamic_line_ratings", a fraction of the static rating).
+Attach the hourly derating of individual Lines ("dynamic_line_ratings", a fraction of the static rating). Columns for
+the branches in `dropped` (not built because external_buses is false) are skipped.
 """
-function attach_line_ratings!(sys, file)
+function attach_line_ratings!(sys, file; dropped=String[])
     df = read_hourly_csv(file)
-    for name in names(df)
+    skipped = intersect(names(df), dropped)
+    isempty(skipped) || println("  No dynamic ratings for $(join(skipped, ", ")): not built without external buses")
+    for name in setdiff(names(df), skipped)
         line = PSY.get_component(PSY.Line, sys, name)
         line === nothing && error("$file has a column for $name, which is not a Line in the system")
         ratio = Float64.(df[!, name])
         all(0.0 .<= ratio .<= 1.0) || error("$name ratings in $file must lie in [0, 1]")
         PSY.add_time_series!(sys, line, _ts("dynamic_line_ratings", ratio))
     end
-    println("  Dynamic ratings on $(ncol(df)) lines")
+    println("  Dynamic ratings on $(ncol(df) - length(skipped)) lines")
     return
 end
 

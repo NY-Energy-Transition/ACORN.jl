@@ -99,6 +99,7 @@ neighbors_mode       = get(config, "neighbors", "sources")
 storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
+external_buses       = get(config, "external_buses", false)
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
@@ -106,12 +107,18 @@ storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
     error("storage_discharge_cost must be a non-negative number (\$/MWh)")
 storage_reservation isa Bool || error("storage_reservation must be true or false")
 hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
+external_buses isa Bool || error("external_buses must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
     @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
           "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
+neighbor_nodes && haskey(config, "external_buses") && !external_buses &&
+    error("neighbors \"nodes\" places ISO-NE, PJM and IESO on their external buses, so external_buses can't be false")
+# With "sources", every Source sits on a New York bus, so nothing is injected at the ISO-NE, PJM and IESO buses: their
+# branches would only carry loop flow from New York's own dispatch, held to the ratings of the border branches.
+build_external = neighbor_nodes || external_buses
 # Shedding at the external buses costs load_shed_penalty, as New York's does at its Shed_ units.
 neighbor_nodes && !zonal_shedding &&
     error("neighbors \"nodes\" needs \"zonal_shedding\": true, so that the neighbors' load can go unserved at " *
@@ -194,6 +201,24 @@ fuel_mapping = Dict(
 println("Building static grid...")
 sys = PSY.System(base_power)
 set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
+
+# Without external buses, drop the ISO-NE, PJM and IESO buses and every branch to them; the Sources carry the
+# interchange on New York's buses, and the transfers within New York use only its own branches.
+external_bus_ids = Set(Int.(df_bus.busIdx[in.(string.(df_bus.zone), Ref(NEIGHBOR_REGIONS))]))
+dropped_branches = String[]
+if !build_external
+    ref_bus = df_bus.busIdx[df_bus.busType .== 3]
+    any(in(external_bus_ids), ref_bus) &&
+        error("The reference bus ($(only(ref_bus))) is an external bus; set external_buses to true or move it")
+    is_dropped = in.(df_branch.from, Ref(external_bus_ids)) .| in.(df_branch.to, Ref(external_bus_ids))
+    dropped_branches = string.(df_branch.from[is_dropped]) .* "-" .* string.(df_branch.to[is_dropped])
+    is_border = is_dropped .& .!(in.(df_branch.from, Ref(external_bus_ids)) .& in.(df_branch.to, Ref(external_bus_ids)))
+    border = string.(df_branch.from[is_border]) .* "-" .* string.(df_branch.to[is_border])
+    df_bus = filter(r -> !(r.busIdx in external_bus_ids), df_bus)
+    df_branch = df_branch[.!is_dropped, :]
+    println("  External buses not built: dropped $(length(external_bus_ids)) buses and $(length(dropped_branches)) " *
+            "branches, among them the border branches $(join(border, ", "))")
+end
 
 # Zones
 zone_list = unique(df_bus[!, "zone"])
@@ -323,6 +348,9 @@ for ic in eachrow(df_ext)
     iface_ub[ic.interface] = get(iface_ub, ic.interface, 0.0) + ic.if_max_mw
     iface_lb[ic.interface] = get(iface_lb, ic.interface, 0.0) + ic.if_min_mw
 end
+# Without external buses there are no border branches, and with them in a "sources" run a corridor's flow is the net
+# flow into a region with no injections, which is zero.
+build_external || empty!(iface_branches)
 for (iface, branches) in iface_branches
     _build_interface_flow(sys;
         name="IF_$(iface)_corridor",
@@ -677,7 +705,7 @@ if transmission_ratings == "dynamic"
     interface_ratio = read_hourly_csv(f_if)
     f_line = joinpath(ENV["TIMESERIES_DIR"], "line_ratings_$(sim_year).csv")
     if isfile(f_line)
-        attach_line_ratings!(sys, f_line)
+        attach_line_ratings!(sys, f_line; dropped=dropped_branches)
         line_ratio = read_hourly_csv(f_line)
     else
         @warn "No $(f_line): line ratings stay static"
@@ -902,7 +930,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "neighbors" => neighbors_mode,
                           "storage_discharge_cost" => storage_discharge_cost,
                           "storage_reservation" => storage_reservation,
-                          "hydro_energy_periods" => hydro_energy_periods),
+                          "hydro_energy_periods" => hydro_energy_periods,
+                          "external_buses" => build_external),
     ), 2)
 end
 println("Timing written to $(joinpath(results_path, "timing.json"))")
