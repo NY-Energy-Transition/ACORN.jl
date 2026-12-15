@@ -71,9 +71,9 @@ The docstrings of `export_network_flows` and `export_curtailment` (`src/post_pro
 
 ## zonal.nc
 
-`zonal.nc` holds hourly results by zone in one NetCDF file. Each result array is stored as 64-bit floats and
-compressed losslessly with zlib and the shuffle filter. `src/zonal_results.jl` writes it from PowerSimulations'
-results, in every run. It has these dimensions:
+`zonal.nc` holds hourly results by zone in one NetCDF file. `src/zonal_results.jl` sums PowerSimulations' results in
+64-bit floats and stores each array as 32-bit floats, which keep about seven significant digits, compressed with zlib
+and the shuffle filter. It writes the file in every run. It has these dimensions:
 
 - `time`: the simulated hours (2019 timestamps, as in the CSV files).
 - `zone`: New York's zones with load (A to K), then the other areas of the network's buses, each group sorted. With
@@ -180,7 +180,8 @@ sum over types of generation_mw + sum over storage types of storage_discharge_mw
 ```
 
 with `reference_bus_unserved_mw` added on the left and `reference_bus_excess_mw` on the right for the zone of the
-reference bus. The run prints the largest hourly residual of any zone, and warns if it is above 0.1 MW.
+reference bus. The run prints the largest hourly residual of any zone, from its 64-bit sums, and warns if it is above
+0.1 MW. Summed from the file's 32-bit values, the balance holds to about seven significant digits of the zone's flows.
 
 The LMP of bus b in hour t is the change in cost from serving one more MW at the bus. `bus_lmps` in
 `src/zonal_results.jl` and `scripts/nodal_prices.py` compute it the same way:
@@ -285,10 +286,10 @@ Version 3 adds `zonal.nc` and `unit_summary.csv` to every run and writes `result
 `flow_mw` is the directed sum of the interface's branch flows: earlier versions wrote PowerSimulations'
 `InterfaceTotalFlow`, which adds `slack_up_mw` and subtracts `slack_down_mw`, so it never passed the limits. The other
 files are unchanged. `test_run`'s `config/gen/wind_config.csv` gains a `technology` column, from which `zonal.nc` takes
-its wind types. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
-`zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load from `zonal.nc`; both still read the results of
-earlier versions. `scripts/nodal_prices.py` reads the duals from `results.nc`, so it needs a run with `results_detail:
-"full"`.
+its wind types. `zonal.nc` stores its arrays as 32-bit floats. `scripts/compare_runs.py` reads New York's hydrogen
+generation from `co2_by_unit.csv` and its peak from `zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load
+from `zonal.nc`; both still read the results of earlier versions. `scripts/nodal_prices.py` reads the duals from
+`results.nc`, so it needs a run with `results_detail: "full"`.
 
 Version 2 writes PowerSimulations' tables to `results.nc`. Version 1 wrote them as CSV files, `<key>_UC.csv`, in long
 form (`DateTime`, `name`, `value`), and a batch job packed them into `results.nc`.

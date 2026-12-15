@@ -533,9 +533,10 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
                attrib=["long_name" => "1 for a New York zone, 0 for a neighbor region or external area"])
         defVar(ds, "zone_pair_from", [String(first(split(p, "->"))) for p in pairs], ("zone_pair",))
         defVar(ds, "zone_pair_to", [String(last(split(p, "->"))) for p in pairs], ("zone_pair",))
-        # `dims` in the order xarray reads (time first); NCDatasets reverses the order of a Julia array's dimensions
+        # `dims` in the order xarray reads (time first); NCDatasets reverses the order of a Julia array's dimensions.
+        # Stored as float32, about seven significant digits, which halves the file; the sums above are in float64.
         put(name, a, dims, unit, long_name) =
-            defVar(ds, name, permutedims(a, ndims(a):-1:1), reverse(dims); deflatelevel=4, shuffle=true,
+            defVar(ds, name, Float32.(permutedims(a, ndims(a):-1:1)), reverse(dims); deflatelevel=4, shuffle=true,
                    attrib=["units" => unit, "long_name" => long_name])
         tz, tzt, tzs = ("time", "zone"), ("time", "zone", "type"), ("time", "zone", "storage_type")
         put("generation_mw", generation, tzt, "MW", "generation by type")
