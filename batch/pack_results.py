@@ -6,10 +6,11 @@
 
 Usage: python batch/pack_results.py <results dir> <out dir> [--float32] [--gzip-over-mb 5]
 
-ACORN writes PowerSimulations' variables, auxiliary variables, parameters, duals and expressions to results.nc
-(docs/outputs.md, results schema version 2), compressed losslessly with zlib and the shuffle filter. This copies it, or
+With "results_detail": "full", ACORN writes PowerSimulations' variables, auxiliary variables, parameters, duals and
+expressions to results.nc (docs/outputs.md), compressed losslessly with zlib and the shuffle filter. This copies it, or
 with --float32 rewrites its tables as float32, which keeps about 7 significant digits. A table ACORN wrote as CSV beside
-it (one with no rows, or in another form) is copied like the other files.
+it (one with no rows, or in another form) is copied like the other files. With the default, "zonal", there is no
+results.nc, and zonal.nc is copied like the other files.
 
 Results written before version 2 have each table as a long CSV (DateTime, name, value): 738 MB of the 791 MB that a full
 year of a 2040 portfolio (about 240 generating and storage units) wrote. This packs those tables into results.nc with
@@ -18,8 +19,8 @@ with characters other than letters, digits and underscores replaced by "_", with
 the original file name in its "source_file" attribute. The year's 738 MB of tables pack into 37 MB, or 18 MB with
 --float32.
 
-Every other file (ACORN's own outputs, optimizer_stats.csv, timing.json, status.json) is copied as it is, and CSVs
-larger than --gzip-over-mb are gzipped (pandas reads .csv.gz directly). Subfolders are skipped.
+Every other file (ACORN's own outputs, zonal.nc, optimizer_stats.csv, timing.json, status.json) is copied as it is, and
+CSVs larger than --gzip-over-mb are gzipped (pandas reads .csv.gz directly). Subfolders are skipped.
 
 Read back with xarray:
     ds = xarray.open_dataset("results.nc")
@@ -121,6 +122,9 @@ def main(argv=None):
     ap.add_argument("--gzip-over-mb", type=float, default=5.0, help="gzip other CSVs larger than this (default 5)")
     a = ap.parse_args(argv)
     s = pack(a.results, a.out, a.float32, a.gzip_over_mb)
+    if s["tables"] == 0:
+        print(f"no PowerSimulations tables (as with results_detail \"zonal\"); {s['other_files']} files copied")
+        return
     source = f"{s['table_csv_mb']:.0f} MB of CSV" if s["table_csv_mb"] else "ACORN's results.nc"
     print(f"{s['tables']} PowerSimulations tables, {source} -> results.nc {s['netcdf_mb']:.1f} MB; "
           f"{s['other_files']} other files copied")
