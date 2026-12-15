@@ -387,12 +387,12 @@ adoption.
 
 Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`, and a batch job's in
 `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`. Running a year again replaces its folder once the new run
-has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 1, which
+has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 2, which
 `timing.json` records).
 
-Besides PowerSimulations' variable files and `optimizer_stats.csv`, each year's results folder holds `branches.csv`,
-`branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`, `unserved_by_bus.csv`,
-`unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
+Besides `results.nc` (PowerSimulations' tables) and `optimizer_stats.csv`, each year's results folder holds
+`branches.csv`, `branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`,
+`unserved_by_bus.csv`, `unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
 `curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, and `shed_units.csv` when `zonal_shedding` is
 true. With `neighbors: "nodes"`, it also holds `neighbors.csv`, `neighbor_ties.csv` and `unserved_summary_neighbors.csv`
 (see `docs/neighbors.md`). The docstrings of `export_network_flows` and `export_curtailment` in `src/post_process.jl`

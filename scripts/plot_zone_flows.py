@@ -2,8 +2,9 @@
 
 Rows are the zone and area pairs joined by at least one branch (NY zones A-K and the ISONE, IESO, PJM and HQ areas);
 color is the net flow in MW, positive from the first-named zone to the second. The week defaults to the seven days
-around the hour of peak NY load (ActivePowerTimeSeriesParameter__StandardLoad_UC.csv), or the first week when that
-file is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any occurs.
+around the hour of peak NY load (PowerSimulations' ActivePowerTimeSeriesParameter__StandardLoad table), or the first
+week when that table is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any
+occurs.
 
 Example:
   python scripts/plot_zone_flows.py runs/<run>/output/historical/1983 --out zone_flows_1983.png
@@ -15,12 +16,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from psi_tables import read_table
+
 
 def peak_load_week(results, days):
-    f = results / "ActivePowerTimeSeriesParameter__StandardLoad_UC.csv"
-    if not f.exists():
+    load = read_table(results, "ActivePowerTimeSeriesParameter__StandardLoad")
+    if load is None:
         return None
-    load = pd.read_csv(f, parse_dates=["DateTime"]).groupby("DateTime").value.sum().abs()
+    load = load.groupby("DateTime").value.sum().abs()
     start = load.idxmax() - pd.Timedelta(hours=12 * days)
     # keep the window inside the simulated hours
     start = min(start, load.index[-1] - pd.Timedelta(days=days) + pd.Timedelta(hours=1))

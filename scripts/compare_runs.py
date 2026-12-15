@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from psi_tables import read_table
+
 
 def summary(R):
     r = {}
@@ -30,7 +32,7 @@ def summary(R):
     r["shed, MWh"] = u.unserved_mwh.sum()
     for z in u.index[u.unserved_mwh > 0]:
         r[f"shed {z}, MWh / h / peak MW"] = f"{u.unserved_mwh[z]:.0f} / {u.hours[z]} / {u.peak_mw[z]:.0f}"
-    th = pd.read_csv(R / "ActivePowerVariable__ThermalStandard_UC.csv")
+    th = read_table(R, "ActivePowerVariable__ThermalStandard")
     h2 = th[th.name.str.startswith("Hydrogen_")]
     r["hydrogen, GWh"] = h2.value.sum() / 1e3
     for z, g in h2.groupby(h2.name.str.split("_").str[1]):

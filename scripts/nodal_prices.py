@@ -29,12 +29,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from psi_tables import read_table, table_keys
 
-def read_dual(res, stem):
-    f = res / f"{stem}_UC.csv"
-    if not f.exists():
+
+def read_dual(res, key):
+    d = read_table(res, key)
+    if d is None:
         return None
-    d = pd.read_csv(f, parse_dates=["DateTime"])
     return d.pivot(index="DateTime", columns="name", values="value")
 
 
@@ -104,7 +105,7 @@ def main(argv=None):
     nodal["zone"] = nodal.bus.map(bus.zone)
     nodal[["DateTime", "bus", "zone", "lmp"]].to_csv(res / "nodal_prices.csv", index=False, float_format="%.3f")
 
-    load = pd.read_csv(res / "ActivePowerTimeSeriesParameter__StandardLoad_UC.csv", parse_dates=["DateTime"])
+    load = read_table(res, "ActivePowerTimeSeriesParameter__StandardLoad")
     load["bus"] = load.name.str.replace("load_", "").astype(int)
     load["mw"] = load.value.abs()
     w = load.merge(nodal, on=["DateTime", "bus"])
@@ -118,11 +119,11 @@ def main(argv=None):
 
     if a.check:
         th = pd.read_csv(a.check / "thermal_config.csv")
-        gen = pd.read_csv(res / "ActivePowerVariable__ThermalStandard_UC.csv", parse_dates=["DateTime"])
-        fuel = pd.read_csv(res / "FuelCostParameter__ThermalStandard_UC.csv", parse_dates=["DateTime"])
+        gen = read_table(res, "ActivePowerVariable__ThermalStandard")
+        fuel = read_table(res, "FuelCostParameter__ThermalStandard")
         d = gen.merge(fuel.rename(columns={"value": "fuel_price"}), on=["DateTime", "name"])
         d = d.merge(th[["Name", "bus_id", "Pmax", "HeatRateLM_1"]], left_on="name", right_on="Name")
-        reserve = [pd.read_csv(f, parse_dates=["DateTime"]) for f in res.glob("ActivePowerReserveVariable__*_UC.csv")]
+        reserve = [read_table(res, k) for k in table_keys(res, "ActivePowerReserveVariable__*")]
         if reserve:
             r = pd.concat(reserve).groupby(["DateTime", "name"]).value.sum().rename("reserve").reset_index()
             d = d.merge(r, on=["DateTime", "name"], how="left").fillna({"reserve": 0.0})

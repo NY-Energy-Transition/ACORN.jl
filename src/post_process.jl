@@ -1,23 +1,69 @@
-function save_to_csv(cont, model_name, save_dir=".")
-    for (name, df) in cont
-        CSV.write(joinpath(save_dir, "$(name)_$(model_name).csv"), df)
+"""
+    export_results_nc(results, variables, stage, path; attrib=[])
+
+Write PowerSimulations' realized tables (variables, auxiliary variables, parameters, duals and expressions) to
+`<path>/results.nc`, as docs/outputs.md describes. Each table in long form (DateTime, name, value) becomes one
+(time x component) array named `<key>_<stage>`, with characters other than letters, digits and underscores replaced by
+"_". Its components' names are the coordinate `<name>_component`, where `<name>` is the array's name; names that are
+all integers (buses) sort as numbers. batch/pack_results.py gives the same names to the tables it packs from CSV. A
+component missing in an hour is NaN. A table with no rows, or with columns other than DateTime, name and value, is
+written as `<key>_<stage>.csv` instead. `attrib` sets the file's attributes. Returns the number of arrays written.
+"""
+function export_results_nc(results, variables, stage, path; attrib=Pair{String,Any}[])
+    tables = Tuple{String,String,DataFrame}[]
+    for (kind, cont) in (("variable", variables),
+                         ("aux_variable", PSI.read_realized_aux_variables(results)),
+                         ("parameter", PSI.read_realized_parameters(results)),
+                         ("dual", PSI.read_realized_duals(results)),
+                         ("expression", PSI.read_realized_expressions(results)))
+        append!(tables, [(kind, string(key), df) for (key, df) in cont])
     end
-end
-
-
-function export_results_csv(results, variable, stage, path)
-    variables = variable
-    aux_variables = PSI.read_realized_aux_variables(results)
-    parameters = PSI.read_realized_parameters(results)
-    duals = PSI.read_realized_duals(results)
-    expressions = PSI.read_realized_expressions(results)
-
-    save_to_csv(variables, stage, path)
-    save_to_csv(parameters, stage, path)
-    save_to_csv(duals, stage, path)
-    save_to_csv(aux_variables, stage, path)
-    save_to_csv(expressions, stage, path)
-    return
+    sort!(tables; by=t -> t[2])
+    times = nothing
+    written = 0
+    NCDataset(joinpath(path, "results.nc"), "c"; attrib=attrib) do ds
+        for (kind, key, df) in tables
+            stem = "$(key)_$(stage)"
+            if nrow(df) == 0 || names(df) != ["DateTime", "name", "value"]
+                CSV.write(joinpath(path, "$(stem).csv"), df)
+                continue
+            end
+            t = sort!(unique(df.DateTime))
+            if times === nothing
+                times = t
+                defDim(ds, "time", length(times))
+                units = "hours since " * Dates.format(first(times), "yyyy-mm-dd HH:MM:SS")
+                tv = defVar(ds, "time", Int64, ("time",); attrib=["units" => units, "calendar" => "standard"])
+                tv[:] = times
+            elseif t != times
+                error("$(stem) has different hours from the other tables")
+            end
+            components = unique(df.name)
+            # names that are all numbers (buses) sort as numbers, as pandas sorts them after reading a CSV
+            numeric = all(c -> tryparse(Int, string(c)) !== nothing, components)
+            sort!(components; by=c -> numeric ? parse(Int, string(c)) : string(c))
+            row = Dict(c => i for (i, c) in enumerate(components))
+            col = Dict(h => j for (j, h) in enumerate(times))
+            # NCDatasets reverses the dimension order, so this (component x time) array reads as (time x component)
+            array = fill(NaN, length(components), length(times))
+            seen = falses(size(array))
+            for (h, c, v) in zip(df.DateTime, df.name, df.value)
+                i, j = row[c], col[h]
+                seen[i, j] && error("$(stem) has two values for $(c) at $(h)")
+                seen[i, j] = true
+                array[i, j] = v
+            end
+            name = replace(stem, r"[^A-Za-z0-9_]" => "_")
+            haskey(ds, name) && error("two tables map to the array name $(name)")
+            dim = "$(name)_component"
+            defDim(ds, dim, length(components))
+            defVar(ds, dim, string.(components), (dim,))
+            defVar(ds, name, array, (dim, "time"); deflatelevel=4, shuffle=true,
+                   attrib=["key" => key, "kind" => kind])
+            written += 1
+        end
+    end
+    return written
 end
 
 
