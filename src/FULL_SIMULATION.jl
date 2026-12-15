@@ -14,6 +14,7 @@ include(joinpath(@__DIR__, "network_options.jl"))
 include(joinpath(@__DIR__, "post_process.jl"))
 include(joinpath(@__DIR__, "neighbors.jl"))
 include(joinpath(@__DIR__, "hydro_periods.jl"))
+include(joinpath(@__DIR__, "flexible_demand.jl"))
 
 
 # Reserve requirements and the units that provide them count only the components for which `keep` is true (with
@@ -100,6 +101,9 @@ storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
 external_buses       = get(config, "external_buses", false)
+# NYSERDA's 2040 values (FLEX_DEFAULTS in src/flexible_demand.jl) apply without the key and to any component or field
+# it leaves out
+flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
@@ -133,6 +137,9 @@ end
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
         "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
         "solver=$(solver_name)")
+println("Flexible demand: " * join([s.fraction > 0 ?
+    "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
+    for (c, s) in sort(collect(flexible_demand))], "; "))
 
 if solver_name == "gurobi"
     using Gurobi
@@ -587,9 +594,12 @@ scaling = config["load_scaling"]
 components = [("base", "baseline"), ("res", "resstock"),
               ("com", "comstock"), ("ev", "ev")]
 
-# 1. Build bus_load using each component's own participation_factor
+# 1. Build bus_load using each component's own participation_factor. flex_component_load keeps each flexible
+# component's part of each bus's load; add_flexible_demand! multiplies it by the component's fraction to get each
+# device's flexible profile.
 bus_load = Dict{Int, Vector{Float64}}()
 bus_zone = Dict{Int, String}()
+flex_component_load = Dict{Tuple{String, Int}, Vector{Float64}}()
 for (key, name) in components
     cfg = CSV.read(joinpath(ENV["RUN_DIR"], "config", "load", "load_$(name)_config.csv"), DataFrame)
     ts  = CSV.read(joinpath(ENV["TIMESERIES_DIR"], "load_$(name)_$(sim_year).csv"), DataFrame)
@@ -600,6 +610,9 @@ for (key, name) in components
         bus_zone[b] = r.zone
         contrib = s * r.participation_factor .* Float64.(ts[!, Symbol(r.zone)])
         bus_load[b] = get(bus_load, b, zeros(8760)) .+ contrib
+        if key in FLEX_COMPONENTS
+            flex_component_load[(key, b)] = get(flex_component_load, (key, b), zeros(8760)) .+ contrib
+        end
     end
 end
 
@@ -645,6 +658,14 @@ for (b, ts) in bus_load
     _build_load(sys, bus, "load_$(b)", max.(ts, 0.0))
 end
 println("  Added $(length(bus_load)) loads")
+
+# 6. Flexible demand (src/flexible_demand.jl): a ShiftablePowerLoad per load bus and flexible component
+flex_devices = add_flexible_demand!(sys, flexible_demand, flex_component_load, bus_load, bus_zone, base_power)
+if nrow(flex_devices) > 0
+    println("  Added $(nrow(flex_devices)) flexible demand devices, with flexible capacity " *
+            join(["$(c) $(round(sum(flex_devices.capacity_mw[flex_devices.component .== c]); digits=1)) MW"
+                  for c in FLEX_COMPONENTS], ", "))
+end
 
 # --- Energy periods for large hydro (hydro_energy_periods; src/hydro_periods.jl) ---
 # Each period's energy is split across its hours by peak shaving against New York's net load (load less available wind
@@ -826,6 +847,7 @@ set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_dual
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
+nrow(flex_devices) > 0 && set_device_model!(template_uc, PSY.ShiftablePowerLoad, FlexibleLoadShift)
 if hydro_energy_periods
     # Large hydro on energy periods (src/hydro_periods.jl): turbines on reservoirs whose level is energy, with no
     # target at the end of the horizon; ACORNProblem adds the level limit, whose series is "level_limit"
@@ -927,6 +949,8 @@ export_curtailment(results_uc, results_path; renewable_units=renewable_units, be
                    hydro_available=hydro_available, base_power=base_power)
 shed_units === nothing || CSV.write(joinpath(results_path, "shed_units.csv"), shed_units)
 hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.csv"), hydro_period_table)
+flex_shifted = nrow(flex_devices) > 0 ? export_flexible_demand(results_uc, results_path, flex_devices) :
+               Dict(c => 0.0 for c in FLEX_COMPONENTS)
 price_duals && write_price_inputs(ptdf, sys, results_path)
 
 open(joinpath(results_path, "timing.json"), "w") do io
@@ -938,6 +962,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(optimizer_stats.solve_time),
         "objective_total" => total_objective,
+        "flexible_demand_shifted_mwh" => flex_shifted,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
@@ -947,7 +972,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "storage_discharge_cost" => storage_discharge_cost,
                           "storage_reservation" => storage_reservation,
                           "hydro_energy_periods" => hydro_energy_periods,
-                          "external_buses" => build_external),
+                          "external_buses" => build_external,
+                          "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end
 println("Timing written to $(joinpath(results_path, "timing.json"))")
