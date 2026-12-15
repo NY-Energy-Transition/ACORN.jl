@@ -9,8 +9,8 @@ const GENERATION_TYPES = ["nuclear", "gas_cc", "gas_ct", "gas_oil_steam", "oil",
 # The types with an available power in each hour; the part of it not dispatched is curtailment
 const CURTAILABLE_TYPES = ["hydro", "wind_onshore", "wind_offshore", "solar_upv"]
 const STORAGE_TYPES = ["battery", "pumped_hydro"]
-# A wind unit's `technology` column, where its table has one, and the start of the names genx-tools gives wind units
-# (after GenX's technologies; src/genx.jl in NY-Energy-Transition/genx-tools)
+# The values of a wind unit's `technology`, and the name prefixes that genx-tools gives wind units after GenX's
+# technologies (src/genx.jl in NY-Energy-Transition/genx-tools)
 const WIND_TECHNOLOGIES = Dict("offshore_wind" => "wind_offshore", "onshore_wind" => "wind_onshore")
 const WIND_NAME_PREFIXES = ("offshorewind_" => "wind_offshore", "landbasedwind_" => "wind_onshore",
                             "onshore_wind_turbine_" => "wind_onshore")
@@ -18,8 +18,9 @@ const WIND_NAME_PREFIXES = ("offshorewind_" => "wind_offshore", "landbasedwind_"
 """
     wind_type(name, technology)
 
-`wind_offshore` or `wind_onshore` for a wind unit: from `technology` (`offshore_wind` or `onshore_wind`) if it is
-given, otherwise from the start of the unit's name (WIND_NAME_PREFIXES). `nothing` if neither tells.
+`wind_offshore` or `wind_onshore` for a wind unit: from `technology` (`offshore_wind` or `onshore_wind`) if it is not
+empty, otherwise from the start of the unit's name (WIND_NAME_PREFIXES). `nothing` if `technology` is another value,
+or if it is empty and no prefix matches.
 """
 function wind_type(name, technology)
     if !(ismissing(technology) || isempty(strip(string(technology))))
@@ -66,8 +67,8 @@ or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherw
 `no_load` (MMBtu/h). A wind unit's type comes from wind_type. Fuel is counted for New York's thermal and hydrogen
 units, as in co2_by_unit.csv, and for the neighbors' thermal units with a `fuel_price_column`; the neighbors' units
 with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_ units, the Sources and the flexible demand
-devices are not units here. Stops with an error, before the simulation starts, if a unit name repeats, a wind unit's
-type cannot be told, or a counted fuel has no CO2 factor in CO2_KG_PER_MMBTU.
+devices are not units here. Stops with an error, before the simulation starts, if a unit name repeats, wind_type
+gives no type for a wind unit, or a counted fuel has no CO2 factor in CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
                       neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
@@ -130,11 +131,11 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
         end
     end
     isempty(untyped_wind) ||
-        error("cannot tell offshore from onshore wind for $(length(untyped_wind)) units " *
-              "($(join(first(untyped_wind, 5), ", "))$(length(untyped_wind) > 5 ? ", ..." : "")): give " *
-              "config/gen/wind_config.csv (or config/neighbors/renewable_config.csv) a technology column with " *
-              "offshore_wind or onshore_wind, or name the units as genx-tools does: " *
-              join(first.(WIND_NAME_PREFIXES), "..., ") * "...")
+        error("cannot tell offshore from onshore wind for these wind units: " *
+              "$(join(first(untyped_wind, 5), ", "))$(length(untyped_wind) > 5 ? ", ..." : ""). Give each a " *
+              "technology of offshore_wind or onshore_wind in config/gen/wind_config.csv (or " *
+              "config/neighbors/renewable_config.csv), or leave technology empty and start the name as genx-tools " *
+              "does: " * join(first.(WIND_NAME_PREFIXES), "..., ") * "...")
     allunique(cat.unit) || error("unit names repeat across the generator tables: " *
                                  join(unique(cat.unit[nonunique(cat[!, [:unit]])]), ", "))
     isempty(uncounted) || @warn "zonal.nc and unit_summary.csv count no fuel or CO2 for the neighbor units whose " *
@@ -535,7 +536,8 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
         defVar(ds, "zone_pair_from", [String(first(split(p, "->"))) for p in pairs], ("zone_pair",))
         defVar(ds, "zone_pair_to", [String(last(split(p, "->"))) for p in pairs], ("zone_pair",))
         # `dims` in the order xarray reads (time first); NCDatasets reverses the order of a Julia array's dimensions.
-        # Stored as float32, about seven significant digits, which halves the file; the sums above are in float64.
+        # Stored as float32, about seven significant digits, which halves the file's size; the sums above are in
+        # float64.
         put(name, a, dims, unit, long_name) =
             defVar(ds, name, Float32.(permutedims(a, ndims(a):-1:1)), reverse(dims); deflatelevel=4, shuffle=true,
                    attrib=["units" => unit, "long_name" => long_name])
