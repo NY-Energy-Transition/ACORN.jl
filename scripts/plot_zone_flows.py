@@ -2,9 +2,10 @@
 
 Rows are the zone and area pairs joined by at least one branch (NY zones A-K and the ISONE, IESO, PJM_East, PJM_Rest and
 HQ areas); color is the net flow in MW, positive from the first-named zone to the second. The week defaults to the seven
-days around the hour of peak NY load (PowerSimulations' ActivePowerTimeSeriesParameter__StandardLoad table), or the
-first week when that table is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any
-occurs.
+days around the hour of peak load (New York's load_mw in zonal.nc; for results written before schema version 3, the
+sum of PowerSimulations' ActivePowerTimeSeriesParameter__StandardLoad table in results.nc, which with neighbors "nodes"
+includes the neighbor regions' load), or the first week when neither is there. Unserved energy by zone
+(unserved_by_zone.csv) is drawn below the heatmap when any occurs.
 
 Example:
   python scripts/plot_zone_flows.py runs/<run>/output/historical/1983 --out zone_flows_1983.png
@@ -15,15 +16,26 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import xarray as xr
 
 from psi_tables import read_table
 
 
-def peak_load_week(results, days):
+def ny_load(results):
+    """New York's hourly load (MW) from zonal.nc; for earlier results, the sum of every StandardLoad (with neighbors
+    "nodes", the neighbor regions' too). None if neither is there."""
+    if (results / "zonal.nc").exists():
+        with xr.open_dataset(results / "zonal.nc") as ds:
+            ny = ds.zone.values[ds.zone_in_new_york.values == 1]
+            return ds.load_mw.sel(zone=ny).sum("zone").to_pandas()
     load = read_table(results, "ActivePowerTimeSeriesParameter__StandardLoad")
+    return None if load is None else load.groupby("DateTime").value.sum().abs()
+
+
+def peak_load_week(results, days):
+    load = ny_load(results)
     if load is None:
         return None
-    load = load.groupby("DateTime").value.sum().abs()
     start = load.idxmax() - pd.Timedelta(hours=12 * days)
     # keep the window inside the simulated hours
     start = min(start, load.index[-1] - pd.Timedelta(days=days) + pd.Timedelta(hours=1))

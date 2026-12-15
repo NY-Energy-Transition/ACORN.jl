@@ -1,9 +1,10 @@
 """Read PowerSimulations' tables from an ACORN results folder (docs/outputs.md).
 
-ACORN writes them to results.nc, one (time x component) array per table, named after PowerSimulations' key with the
-stage appended (ActivePowerVariable__ThermalStandard_UC); a table with no rows, or in another form, is <key>_UC.csv
-beside it. Results written before schema version 2 have every table as a long CSV, <key>_UC.csv, which
-batch/pack_results.py packs into results.nc. read_table reads all of these.
+With "results_detail": "full", ACORN writes them to results.nc, one (time x component) array per table, named after
+PowerSimulations' key with the stage appended (ActivePowerVariable__ThermalStandard_UC); a table with no rows, or in
+another form, is <key>_UC.csv beside it. Results written before schema version 2 have every table as a long CSV,
+<key>_UC.csv, which batch/pack_results.py packs into results.nc. read_table reads all of these. A run with the default
+"results_detail", "zonal", writes no tables, and read_table returns None.
 """
 import fnmatch
 import re

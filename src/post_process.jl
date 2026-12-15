@@ -80,8 +80,13 @@ const CO2_KG_PER_MMBTU = Dict(
     "Coal" => 95.52, "hydrogen" => 0.0,
 )
 
-# One realized result in long form (DateTime, name, value), or nothing if the model did not produce it. A result
-# indexed by time only (an interface slack) takes the last part of its key, the interface's name.
+# Fuel burned in an hour (MMBtu) by a unit with heat rate `heat_rate` (MMBtu/MWh) and no-load fuel `no_load` (MMBtu/h)
+# producing `mw` MW; it burns the no-load fuel in every hour with output above 1e-6 MW
+_fuel_mmbtu(heat_rate, no_load, mw) = heat_rate * mw + no_load * (mw > 1e-6)
+
+# One realized result (a variable, expression, auxiliary variable, parameter or dual) in long form (DateTime, name,
+# value), or nothing if the model did not produce it. A result indexed by time only (an interface slack) takes the
+# last part of its key, the interface's name.
 function _read_long(res, key)
     if key in PSI.list_variable_names(res)
         df = PSI.read_realized_variable(res, key)
@@ -91,6 +96,8 @@ function _read_long(res, key)
         df = PSI.read_realized_aux_variable(res, key)
     elseif key in PSI.list_parameter_names(res)
         df = PSI.read_realized_parameter(res, key)
+    elseif key in PSI.list_dual_names(res)
+        df = PSI.read_realized_dual(res, key)
     else
         return nothing
     end
@@ -132,7 +139,8 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `ties.csv`: hourly import and export per Source with its zone and caps;
 - `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
   "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps; with the external
-  buses, IF_14 is the interface between PJM_East and PJM_Rest);
+  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the directed sum of the interface's branch
+  flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM_East, PJM_Rest, IESO), and the PTDF reference-bus slack (unserved:
   SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -188,11 +196,13 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
     zf = DataFrame(DateTime=times)
     for r in eachrow(branches)
         r.from_zone == r.to_zone && continue
-        r.branch in names(flows) || continue
+        # PowerNetworkMatrices merges parallel circuits a-b and a-b~2 into one flow, "a-bdouble_circuit", counted once
+        flow_col = r.branch in names(flows) ? r.branch : r.branch * "double_circuit"
+        flow_col in names(flows) || continue
         a, b = sort([r.from_zone, r.to_zone])
         col = "$(a)->$(b)"
         sign = r.from_zone == a ? 1.0 : -1.0
-        zf[!, col] = (col in names(zf) ? zf[!, col] : zeros(nrow(zf))) .+ sign .* flows[!, r.branch]
+        zf[!, col] = (col in names(zf) ? zf[!, col] : zeros(nrow(zf))) .+ sign .* flows[!, flow_col]
     end
     # Links (built only with neighbors "nodes"), positive from their from-bus to their to-bus
     link_long = _read_long(res, "FlowActivePowerVariable__TwoTerminalGenericHVDCLine")
@@ -244,9 +254,12 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         DataFrames.rename!(ifl, :name => :interface, :value => :flow_mw)
         slack = Dict{Tuple{Symbol, String, DateTime}, Float64}()
         for key in PSI.list_variable_names(res), (kind, dir) in (("InterfaceFlowSlackUp", :up), ("InterfaceFlowSlackDown", :dn))
-            startswith(key, kind * "__TransmissionInterface") || continue
+            prefix = kind * "__TransmissionInterface__"
+            startswith(key, prefix) || continue
+            # one table per interface, named after it; its rows are named after the table, not the interface
+            n = key[(length(prefix) + 1):end]
             for r in eachrow(_read_long(res, key))
-                slack[(dir, r.name, r.DateTime)] = r.value
+                slack[(dir, n, r.DateTime)] = r.value
             end
         end
         h = _hour_index.(ifl.DateTime)
@@ -258,6 +271,9 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         ifl.ub_mw = [limit(i, n, :ub) for (i, n) in zip(h, ifl.interface)]
         ifl.slack_up_mw = [get(slack, (:up, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
         ifl.slack_down_mw = [get(slack, (:dn, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
+        # PowerSimulations' InterfaceTotalFlow adds the up slack to the branch flows and subtracts the down slack
+        # (PowerSimulations 0.33.5, services_models/transmission_interface.jl); flow_mw is the branch flows alone
+        ifl.flow_mw .= ifl.flow_mw .- ifl.slack_up_mw .+ ifl.slack_down_mw
         sort!(ifl, [:interface, :DateTime])
         CSV.write(joinpath(path, "interfaces.csv"), ifl)
     end
@@ -312,7 +328,7 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
             u = info[first(g.name)]
             factor = get(CO2_KG_PER_MMBTU, u.fuel, missing)
             ismissing(factor) && error("no CO2 factor for fuel $(u.fuel) ($(u.unit))")
-            fuel = u.heat_rate .* g.value .+ u.no_load .* (g.value .> 1e-6)
+            fuel = _fuel_mmbtu.(u.heat_rate, u.no_load, g.value)
             co2 = fuel .* factor ./ 1000
             push!(co2_unit, (u.unit, string(u.zone), u.fuel, sum(g.value), sum(fuel), sum(co2)))
             z = string(u.zone)
@@ -335,6 +351,29 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
             "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; CO2 " *
             "$(round(sum(co2_unit.co2_t); digits=1)) t" * neighbor_shed)
     return
+end
+
+# Hourly available, dispatched and curtailed MW (DateTime, name, available_mw, dispatched_mw, curtailed_mw) of the
+# units named in `units` that the model can curtail, as export_curtailment describes: wind, utility-scale solar and
+# run-of-river hydro, and large hydro on energy periods (HydroTurbine).
+function _curtailment_hourly(res, units; hydro_available, base_power)
+    none = DataFrame(DateTime=DateTime[], name=String[], available_mw=Float64[], dispatched_mw=Float64[])
+    parts = [(_read_long(res, "ActivePowerTimeSeriesParameter__$(T)"), _read_long(res, "ActivePowerVariable__$(T)"))
+             for T in ("RenewableDispatch", "HydroDispatch")]
+    d = reduce(vcat, [DataFrames.innerjoin(DataFrames.rename(a, :value => :available_mw),
+                                           DataFrames.rename(v, :value => :dispatched_mw), on=[:DateTime, :name])
+                      for (a, v) in parts if a !== nothing && v !== nothing]; init=none)
+    d = filter(r -> r.name in units, d)
+    d.curtailed_mw = max.(d.available_mw .- d.dispatched_mw, 0.0)
+    turbine = _read_long(res, "ActivePowerVariable__HydroTurbine")
+    if turbine !== nothing
+        spill = DataFrames.rename(_read_long(res, "WaterSpillageVariable__HydroReservoir"), :value => :curtailed_mw)
+        spill.curtailed_mw .*= base_power
+        h = DataFrames.innerjoin(DataFrames.rename(turbine, :value => :dispatched_mw), spill, on=[:DateTime, :name])
+        h.available_mw = [hydro_available[n][_hour_index(t)] for (t, n) in zip(h.DateTime, h.name)]
+        d = vcat(d, filter(r -> r.name in units, h); cols=:union)
+    end
+    return d
 end
 
 _curtail_totals(g) = DataFrames.combine(g, :available_mw => sum => :available_mwh, :dispatched_mw => sum => :dispatched_mwh,
@@ -369,23 +408,8 @@ reservoir's level; over a period they agree.
 """
 function export_curtailment(res, path; renewable_units, behind_meter=nothing,
                             hydro_available=Dict{String, Vector{Float64}}(), base_power=100.0)
-    none = DataFrame(DateTime=DateTime[], name=String[], available_mw=Float64[], dispatched_mw=Float64[])
-    parts = [(_read_long(res, "ActivePowerTimeSeriesParameter__$(T)"), _read_long(res, "ActivePowerVariable__$(T)"))
-             for T in ("RenewableDispatch", "HydroDispatch")]
-    d = reduce(vcat, [DataFrames.innerjoin(DataFrames.rename(a, :value => :available_mw),
-                                           DataFrames.rename(v, :value => :dispatched_mw), on=[:DateTime, :name])
-                      for (a, v) in parts if a !== nothing && v !== nothing]; init=none)
     info = Dict(r.unit => r for r in eachrow(renewable_units))
-    d = filter(r -> haskey(info, r.name), d)
-    d.curtailed_mw = max.(d.available_mw .- d.dispatched_mw, 0.0)
-    turbine = _read_long(res, "ActivePowerVariable__HydroTurbine")
-    if turbine !== nothing
-        spill = DataFrames.rename(_read_long(res, "WaterSpillageVariable__HydroReservoir"), :value => :curtailed_mw)
-        spill.curtailed_mw .*= base_power
-        h = DataFrames.innerjoin(DataFrames.rename(turbine, :value => :dispatched_mw), spill, on=[:DateTime, :name])
-        h.available_mw = [hydro_available[n][_hour_index(t)] for (t, n) in zip(h.DateTime, h.name)]
-        d = vcat(d, filter(r -> haskey(info, r.name), h); cols=:union)
-    end
+    d = _curtailment_hourly(res, keys(info); hydro_available=hydro_available, base_power=base_power)
     d.type = [info[n].type for n in d.name]
     d.zone = [info[n].zone for n in d.name]
 

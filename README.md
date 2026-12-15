@@ -33,7 +33,13 @@ a sequence of optimization problems that minimize operating cost, each looking `
   (`flexible_demand`).
 - Weather: the climate scenario and weather year set the load and renewable series and, as an option, hourly ratings
   of the interfaces and border lines.
-- Outputs: dispatch, flows on branches, interfaces and ties, unserved energy by zone, curtailment and CO2 emissions.
+- Outputs: hourly results by zone (generation by type, storage, load, flexible demand, imports, exports and flows
+  between zones, unserved energy, CO2, fuel, costs, reserves and, as an option, prices) in `zonal.nc`; flows on
+  branches, interfaces and ties, unserved energy, curtailment and CO2 emissions in CSV files; and, as an option,
+  PowerSimulations' own tables. With `neighbors: "nodes"`, `zonal.nc` and `unit_summary.csv` also give the CO2 of
+  NEISO, PJM and IESO, from their units with a fuel price (gas and coal, as genx-tools writes them); their biomass
+  units have a constant cost and burn no fuel in the model, so it is not counted. With `"sources"`, ACORN counts no
+  CO2 for the imports.
 
 ## Journal reference
 
@@ -339,9 +345,10 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   period flows into the reservoir in the step's first hour of that period, so a step can use the energy that earlier
   steps of the period left unused but not the energy of later steps. In the last hour of each period the reservoir
   empties, and whatever is left is spilled; it spills at no other time. `hydro_energy_periods.csv` in the results lists
-  each period's hours and energy, `EnergyVariable__HydroReservoir.csv` the reservoirs' levels (MWh) and
-  `WaterSpillageVariable__HydroReservoir.csv` their spills (per unit of the 100 MW base). Default `false`: every large
-  hydro unit is limited hour by hour by its series.
+  each period's hours and energy; with `results_detail: "full"`, `results.nc` holds the reservoirs' levels (MWh) in
+  `EnergyVariable__HydroReservoir_UC` and their spills (per unit of the 100 MW base) in
+  `WaterSpillageVariable__HydroReservoir_UC`. Default `false`: every large hydro unit is limited hour by hour by its
+  series.
 - `flexible_demand`: the part of the EV (`ev`) and residential (`res`) load that the model can serve earlier or later
   than its series gives, as in GenX's flexible demand. The `res` component is the load that residential heat pumps add
   (ResStock), so it takes NYSERDA's figures for residential heating. With the default values:
@@ -375,8 +382,12 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
-- `price_duals`: `true` records balance, branch and interface duals and writes `ptdf.csv` and
-  `interface_branches.csv`; `scripts/nodal_prices.py` turns them into hourly nodal and zonal prices. Default `false`.
+- `price_duals`: `true` records balance, branch and interface duals, adds each zone's hourly LMP to `zonal.nc`, and
+  writes `ptdf.csv` and `interface_branches.csv`; with `results_detail: "full"`, `scripts/nodal_prices.py` turns them
+  into hourly nodal and zonal prices. Default `false`.
+- `results_detail`: `"zonal"` (default) or `"full"`. Every run writes `zonal.nc` (hourly results by zone),
+  `unit_summary.csv` and ACORN's CSV files. `"full"` also writes PowerSimulations' own tables to `results.nc`, which
+  `scripts/nodal_prices.py` needs; for a year of a 2040 portfolio, `results.nc` takes about 37 MB.
 - `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM (as PJM_East and PJM_Rest) and IESO as
   load and generators on their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv`
   series, builds the links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv`
@@ -425,17 +436,19 @@ adoption.
 
 Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`, and a batch job's in
 `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`. Running a year again replaces its folder once the new run
-has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 2, which
+has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 3, which
 `timing.json` records).
 
-Besides `results.nc` (PowerSimulations' tables) and `optimizer_stats.csv`, each year's results folder holds
-`branches.csv`, `branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`,
-`unserved_by_bus.csv`, `unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
-`curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, `shed_units.csv` when `zonal_shedding` is
-true, and `flexible_demand.csv` when flexible demand is on. With `neighbors: "nodes"`, it also holds `neighbors.csv`,
-`neighbor_ties.csv` and `unserved_summary_neighbors.csv` (see `docs/neighbors.md`). The docstrings of
-`export_network_flows` and `export_curtailment` in `src/post_process.jl` and of `export_flexible_demand` in
-`src/flexible_demand.jl` describe every file except `shed_units.csv` and `timing.json`.
+Each year's results folder holds `zonal.nc`, the hourly results by zone, and `unit_summary.csv`, each unit's totals
+(`docs/outputs.md` lists their arrays and columns). It also holds `optimizer_stats.csv`, `branches.csv`,
+`branch_flows.csv`, `zone_flows.csv`, `ties.csv`, `interfaces.csv`, `unserved_by_zone.csv`, `unserved_by_bus.csv`,
+`unserved_summary.csv`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv`, `curtailment_by_unit.csv`,
+`curtailment_hourly.csv`, `curtailment_summary.csv` and `timing.json`, `shed_units.csv` when `zonal_shedding` is true,
+and `flexible_demand.csv` when flexible demand is on. With `neighbors: "nodes"`, it also holds `neighbors.csv`,
+`neighbor_ties.csv` and `unserved_summary_neighbors.csv` (see `docs/neighbors.md`). With `results_detail: "full"`, it
+also holds `results.nc`, PowerSimulations' own tables. The docstrings of `export_network_flows` and `export_curtailment`
+in `src/post_process.jl` and of `export_flexible_demand` in `src/flexible_demand.jl` describe every file except
+`shed_units.csv`, `timing.json`, `zonal.nc` and `unit_summary.csv`, which `docs/outputs.md` describes.
 
 Curtailment is available energy that the model did not use. For wind, utility-scale solar and large hydro, available
 energy is the hourly capacity factor times Pmax, and curtailment is that minus dispatch. Distributed solar and small

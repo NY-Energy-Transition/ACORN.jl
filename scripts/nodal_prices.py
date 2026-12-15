@@ -1,4 +1,4 @@
-"""Hourly nodal and zonal energy prices from a run with "price_duals": true.
+"""Hourly nodal and zonal energy prices from a run with "price_duals": true and "results_detail": "full".
 
 For a PTDF model, the price at bus b in hour t is the change in cost from serving one more MW there:
 
@@ -12,7 +12,9 @@ dividing by base (100 MVA) gives $/MWh. Interface and branch slacks, where allow
 slack penalty. PSI computes the duals with the binaries (storage and Source reservation, unit commitment) fixed at
 their solution values.
 
-Zonal prices are load-weighted means of the bus prices. --check compares the price at each fuel-burning unit's bus
+Zonal prices are load-weighted means of the bus prices. zonal.nc's lmp_usd_per_mwh holds the same prices, computed in
+src/zonal_results.jl, in every run with "price_duals": true, except in an hour when a zone has no load: there zonal.nc
+gives the unweighted mean and this script NaN. --check compares the price at each fuel-burning unit's bus
 with its marginal cost (heat rate x fuel price) in hours when it runs strictly between 1 MW and Pmax - 1 MW and
 carries no reserve. With "thermal_formulation": "dispatch_no_min" the two should agree except in hours when a ramp
 limit binds.
@@ -73,7 +75,8 @@ def main(argv=None):
     ptdf = pd.concat([ptdf, merged])
     lam = read_dual(res, "CopperPlateBalanceConstraint__System")
     if lam is None:
-        raise SystemExit("no CopperPlateBalanceConstraint duals: run with \"price_duals\": true")
+        raise SystemExit("no CopperPlateBalanceConstraint duals: run with \"price_duals\": true and "
+                         "\"results_detail\": \"full\"")
     lam = lam.sum(axis=1)                                   # one subnetwork
     congestion = pd.DataFrame(0.0, index=lam.index, columns=ptdf.columns)
 
