@@ -192,6 +192,8 @@ winter that include shedding, and the seven daily steps of a week in July. The c
 
 A full 1983 run on Hopper is a second reference (annual totals), rerun before each change in behavior and each
 release.
+`docs/deferred.md` (section 2) proposes the full-year runs of the timing and memory experiments as this second
+reference.
 
 ## Risks
 

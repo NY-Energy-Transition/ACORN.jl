@@ -503,7 +503,8 @@ To propose a change, open a pull request at https://github.com/NY-Energy-Transit
 
 ## API Reference
 
-There is no API documentation site. The code is documented in its files:
+There is no API documentation site yet; section 3 of `docs/deferred.md` gives the plan for one, and the file lists the
+other deferred work. The code is documented in its files:
 
 - `src/network_options.jl`: the `simulation.json` options this fork adds, with their defaults, and docstrings for the
   functions that attach hourly ratings and tie limits and add the `Shed_` units;
