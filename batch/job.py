@@ -136,7 +136,7 @@ def run_julia(row, config, work, code_root):
                                                                str(sim), str(year)]
     with open(work / "log.txt", "w") as log:
         code = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT).returncode
-    results = work / "output" / str(year) / f"{row['run']}_{year}" / "results"
+    results = work / "output" / str(year)          # docs/outputs.md
     status = json.loads((results / "status.json").read_text()).get("run_status") \
         if (results / "status.json").exists() else None
     return code, status, results, solver, threads
