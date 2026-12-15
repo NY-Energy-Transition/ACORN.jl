@@ -58,10 +58,10 @@ end
 
 _bus(sys, b) = first(PSY.get_components(x -> PSY.get_number(x) == b, PSY.ACBus, sys))
 
-function _cf_series(series, kind, unit_names)
+function _cf_series(year_series, kind, unit_names)
     isempty(unit_names) && return nothing
-    path = series_path(series, "neighbor_$(kind)")
-    df = read_hourly_csv(series, "neighbor_$(kind)")
+    path = series_path(year_series, "neighbor_$(kind)")
+    df = read_hourly_csv(year_series, "neighbor_$(kind)")
     absent = setdiff(string.(unit_names), names(df))
     isempty(absent) || error("$path has no columns for $(absent)")
     for n in string.(unit_names)
@@ -74,11 +74,12 @@ function _cf_series(series, kind, unit_names)
 end
 
 """
-    build_neighbors!(sys, dir, series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost, storage_cost)
+    build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
+                     storage_cost)
 
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
-(`config/neighbors`) and the series of `series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv` gets a
-StandardLoad `load_<bus>`: its region's series times the bus's share times the factor of the hour's month in
+(`config/neighbors`) and the series of `year_series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv`
+gets a StandardLoad `load_<bus>`: its region's series times the bus's share times the factor of the hour's month in
 `monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap).
 A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
 table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
@@ -89,7 +90,8 @@ dispatchable run-of-river unit, as New York's large hydro, whatever its `is_smal
 Returns `(bus_load, bus_zone, units, regions)`: each neighbor bus's hourly load (MW) and region, a table of the units
 (unit, region, technology, bus, pmax_mw) and the regions in `loads.csv`.
 """
-function build_neighbors!(sys, dir, series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost, storage_cost)
+function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
+                          storage_cost)
     bus_zone_cfg = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
 
     # --- load ---
@@ -108,8 +110,8 @@ function build_neighbors!(sys, dir, series, fuelcost, df_bus; fuel_mapping, pm_m
     all(>(0), values(factor)) || error("monthly_factors.csv: the factors must be positive")
     hourly_factor = [factor[Dates.month(t)] for t in model_hours()]
 
-    load_path = series_path(series, "neighbor_load")
-    region_load = read_hourly_csv(series, "neighbor_load")
+    load_path = series_path(year_series, "neighbor_load")
+    region_load = read_hourly_csv(year_series, "neighbor_load")
     absent = setdiff(regions, names(region_load))
     isempty(absent) || error("$load_path has no columns for $(absent)")
     bus_load = Dict{Int, Vector{Float64}}()
@@ -174,7 +176,7 @@ function build_neighbors!(sys, dir, series, fuelcost, df_bus; fuel_mapping, pm_m
     all(k -> k in ("wind", "solar"), string.(ren.kind)) || error("renewable_config.csv: kind must be wind or solar")
     for kind in ("wind", "solar")
         rows = filter(r -> string(r.kind) == kind, ren)
-        cf = _cf_series(series, kind, rows.Name)
+        cf = _cf_series(year_series, kind, rows.Name)
         add_unit! = kind == "wind" ? _add_wind : _add_upv
         for gen in eachrow(rows)
             add_unit!(sys, _bus(sys, Int(gen.bus_id)), string(gen.Name), Float64(gen.Pmax), renewable_cost,
@@ -186,7 +188,7 @@ function build_neighbors!(sys, dir, series, fuelcost, df_bus; fuel_mapping, pm_m
     # --- hydro ---
     hy = _neighbor_table(dir, "hydro_config.csv", ["Name", "bus_id", "Pmax", "region"])
     _check_regions(hy, "hydro_config.csv", bus_zone_cfg)
-    cf = _cf_series(series, "hydro", hy.Name)
+    cf = _cf_series(year_series, "hydro", hy.Name)
     for h in eachrow(hy)
         op_cost = HydroGenerationCost(; variable=FuelCurve(; value_curve=LinearCurve(3.0), fuel_cost=1.0), fixed=0.0)
         _add_hydro(sys, _bus(sys, Int(h.bus_id));
