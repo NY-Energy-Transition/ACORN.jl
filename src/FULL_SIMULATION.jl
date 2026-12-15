@@ -19,8 +19,8 @@ include(joinpath(@__DIR__, "zonal_results.jl"))
 
 
 # Reserve requirements and the units that provide them count only the components for which `keep` is true (with
-# neighbors "nodes", New York's).
-function add_reserves(sys; reg_frac=0.05, spin_frac=0.10, keep=x -> true)
+# neighbors "nodes", New York's). A requirement is in per unit of the system's `base_power` (MW).
+function add_reserves(sys; base_power, reg_frac=0.05, spin_frac=0.10, keep=x -> true)
     PSY.set_units_base_system!(sys, UnitSystem.NATURAL_UNITS)
 
     # --- Reg_Up: 5% of gross load ---
@@ -30,7 +30,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10, keep=x -> true)
 
     reg = PSY.VariableReserve{ReserveUp}(
         name="Reg_Up", available=true, time_frame=60,
-        requirement=maximum(reg_ts)/100,
+        requirement=maximum(reg_ts)/base_power,
         deployed_fraction=0.0, max_participation_factor=0.5,
         max_output_fraction=0.5, sustained_time=3600.0)
     
@@ -49,7 +49,7 @@ function add_reserves(sys; reg_frac=0.05, spin_frac=0.10, keep=x -> true)
         spin_ts = sum(get_time_series_values(SingleTimeSeries, r, "max_active_power") for r in rens) .* spin_frac
         spin = PSY.VariableReserve{ReserveUp}(
             name="Flex_Up", available=true, time_frame=60.0,
-            requirement=maximum(spin_ts)/100,
+            requirement=maximum(spin_ts)/base_power,
             deployed_fraction=0.0, max_participation_factor=0.5,
             max_output_fraction=1.0, sustained_time=3600.0)
         add_service!(sys, spin, get_components(x -> keep(x) && !(x isa StaticLoad) && !(x isa RenewableGen) &&
@@ -764,7 +764,7 @@ end
 
 # --- Reserves: New York's load, renewables and units only ---
 println("Adding reserves...")
-add_reserves(sys; keep=x -> in_new_york(x, neighbor_regions))
+add_reserves(sys; base_power=base_power, keep=x -> in_new_york(x, neighbor_regions))
 println("  Reserves added")
 
 # --- Zonal shedding: added after the reserves, so the Shed_ units carry none; with neighbors "nodes", also at the
