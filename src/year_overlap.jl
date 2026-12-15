@@ -1,7 +1,7 @@
 # Years with an overlap (the overlap_days option). ACORN simulates each weather year on its own, on a calendar of 8,760
 # hours labeled with 2019 timestamps (TIMESTAMPS_2019), from the year's series files `<name>_<year>.csv`, each with
-# 8,760 rows and no 29 February. Without an overlap, storage and the large hydro reservoirs start the year at their
-# initial levels, and 31 December is only the look-ahead of the year's last step.
+# 8,760 rows and no 29 February. Without an overlap, storage starts the year at its initial level and flexible demand
+# with no backlog, and 31 December is only the look-ahead of the year's last step.
 #
 # With overlap_days n > 0, the model's hours (MODEL_HOURS) run from 24n hours before 1 January to 24n hours after
 # 31 December. The hours before are the last 24n rows of the previous year's files and the hours after the first 24n
