@@ -312,6 +312,19 @@ which made wasting energy pay). `src/network_options.jl` describes the network o
   in the same hour, which makes every step a mixed-integer problem. Default `false`: with a positive
   `storage_discharge_cost` the binaries are not needed, and every step is a linear problem unless
   `source_reservation` or `thermal_formulation` adds binaries of its own.
+- `hydro_energy_periods`: `true` holds the large hydro units named in `hydro_periods_<YEAR>.csv` to an energy per
+  period instead of an hourly limit. The file has a `datetime` column and, per unit, the period of each hour (for the
+  Niagara and St. Lawrence plants, the 48 quarter-months of the year). A unit's energy in a period is its
+  `hydro_<YEAR>.csv` series times Pmax, summed over the period's hours; Pmax is raised to the unit's largest period mean
+  when that is higher. Before the simulation, each period's energy is split across its hours by peak shaving against
+  New York's net load (load less available wind and utility-scale solar). Each such unit is a `HydroTurbine` fed by a
+  `HydroReservoir` whose level is energy (HydroPowerSimulations' `HydroEnergyModelReservoir`). Each step's share of a
+  period flows into the reservoir in the step's first hour of that period, so a step can use the energy that earlier
+  steps of the period left unused but not the energy of later steps. In the last hour of each period the reservoir
+  empties, and whatever is left is spilled; it spills at no other time. `hydro_energy_periods.csv` in the results lists
+  each period's hours and energy, `EnergyVariable__HydroReservoir.csv` the reservoirs' levels (MWh) and
+  `WaterSpillageVariable__HydroReservoir.csv` their spills (per unit of the 100 MW base). Default `false`: every large
+  hydro unit is limited hour by hour by its series.
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
@@ -337,7 +350,7 @@ series. Each weather year has these files:
   four load components, by zone;
 - for the options that use them, `interface_ratings_<YEAR>.csv` and `line_ratings_<YEAR>.csv`, written by
   `preprocessing/make_ratings.py` (`uv run python -m preprocessing.make_ratings --help`; its docstring has examples),
-  and `tie_limits_<YEAR>.csv`.
+  `tie_limits_<YEAR>.csv` and `hydro_periods_<YEAR>.csv`.
 
 There is no leap day: every file has exactly 8760 rows. The renewable series are capacity factors: to recover a unit's
 available generation, multiply its series by its Pmax in the run's `config/gen` tables. Because the series are
