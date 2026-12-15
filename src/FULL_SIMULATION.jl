@@ -182,6 +182,7 @@ interval   = config["interval"]
 
 grid_dir = joinpath(ENV["RUN_DIR"], "config", "grid")
 df_bus      = CSV.read(joinpath(grid_dir, "bus_config.csv"), DataFrame)
+check_neighbor_zones(df_bus)
 df_branch   = CSV.read(joinpath(grid_dir, "branch_config.csv"), DataFrame)
 df_hvdc     = CSV.read(joinpath(grid_dir, "hvdc_config.csv"), DataFrame)
 df_iflim    = CSV.read(joinpath(grid_dir, "interfaceflow_limits.csv"), DataFrame)
@@ -295,7 +296,10 @@ if neighbor_nodes
     end
 end
 
-# Interface flow limits (internal NYISO interfaces)
+# Interface flow limits: New York's interfaces, and the interface between PJM_East and PJM_Rest, whose branches all
+# join two external buses. That one is built only with the external buses, and its limits stay static.
+built_interfaces = String[]
+neighbor_interfaces = String[]
 for idx = 1:nrow(df_iflim)
     name = "IF_" * string(idx)
     rating_lb  = df_iflim[df_iflim.index.==Int(idx), :rating_lb][1]
@@ -303,7 +307,16 @@ for idx = 1:nrow(df_iflim)
     setoflines = df_ifmap[df_ifmap.index.==Int(idx), :mapping]
     signofline = float(df_ifmap[df_ifmap.index.==Int(idx), :sign])
     ifdict = Dict(zip(string.(setoflines), signofline))
+    buses = [parse.(Int, match(r"^(\d+)-(\d+)", String(l)).captures) for l in setoflines]
+    if all(b -> all(in(external_bus_ids), b), buses)
+        if !build_external
+            println("  $(name) is between external buses ($(join(setoflines, ", "))): not built")
+            continue
+        end
+        push!(neighbor_interfaces, name)
+    end
     _build_interface_flow(sys; name, rating_lb, rating_ub, ifdict)
+    push!(built_interfaces, name)
 end
 
 # --- External interconnects (sources + corridor interface caps) ---
@@ -386,7 +399,7 @@ for (iface, branches) in iface_branches
         name="IF_$(iface)_corridor",
         rating_lb=iface_lb[iface],
         rating_ub=iface_ub[iface],
-        ifdict=into_new_york(sys, branches, SOURCE_REGION[String(iface)]),
+        ifdict=into_new_york(sys, branches, SOURCE_REGIONS[String(iface)].regions),
     )
     println("  Added IF_$(iface)_corridor: [$(iface_lb[iface]), $(iface_ub[iface])] MW into New York over " *
             "$(length(branches)) branches")
@@ -742,11 +755,10 @@ interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
 interface_bounds = Dict()
-internal_interfaces = ["IF_" * string(idx) for idx = 1:nrow(df_iflim)]
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
     f_if = joinpath(ENV["TIMESERIES_DIR"], "interface_ratings_$(sim_year).csv")
-    attach_interface_ratings!(sys, f_if, internal_interfaces)
+    attach_interface_ratings!(sys, f_if, built_interfaces; static=neighbor_interfaces)
     interface_ratio = read_hourly_csv(f_if)
     f_line = joinpath(ENV["TIMESERIES_DIR"], "line_ratings_$(sim_year).csv")
     if isfile(f_line)

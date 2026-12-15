@@ -6,7 +6,9 @@ Rows: the number of steps, the objective summed over steps (each step's objectiv
 48 h horizon and a 24 h interval every hour is counted about twice), run time, steps not solved to optimality,
 shedding by zone, hydrogen generation by zone and its peak, gas generation, CO2, imports and exports in total, imports
 per Source that imports, and the share curtailed by type. For a run with neighbors "nodes", the imports and exports
-include each region's hourly net flow into New York from neighbors.csv, and a row per region that imports.
+include each region's hourly net flow into New York from neighbors.csv, and a row per region that imports; for PJM_East
+and PJM_Rest, a "PJM" row also gives the imports in their summed hourly net flow, which can be compared with the PJM
+row of a run from before PJM was split.
 """
 import json
 import sys
@@ -55,6 +57,9 @@ def summary(R):
         for g, x in nb.groupby("region"):
             if x.net_export_to_ny_mw.clip(lower=0).sum() > 0:
                 r[f"{g} import (hourly net), GWh"] = x.net_export_to_ny_mw.clip(lower=0).sum() / 1e3
+        pjm = nb[nb.region.isin(["PJM_East", "PJM_Rest"])].groupby("DateTime").net_export_to_ny_mw.sum()
+        if pjm.clip(lower=0).sum() > 0:
+            r["PJM import (hourly net), GWh"] = pjm.clip(lower=0).sum() / 1e3
     c = pd.read_csv(R / "curtailment_summary.csv").groupby("type")[["available_mwh", "curtailed_mwh"]].sum()
     for k in c.index:
         r[f"curtailed {k}, %"] = 100 * c.curtailed_mwh[k] / c.available_mwh[k]
