@@ -9,22 +9,42 @@ const GENERATION_TYPES = ["nuclear", "gas_cc", "gas_ct", "gas_oil_steam", "oil",
 # The types with an available power in each hour; the part of it not dispatched is curtailment
 const CURTAILABLE_TYPES = ["hydro", "wind_onshore", "wind_offshore", "solar_upv"]
 const STORAGE_TYPES = ["battery", "pumped_hydro"]
-# New York's offshore wind connects in New York City (J) and on Long Island (K), and every wind site of nygrid2sienna's
-# and GenX's portfolios in those zones is offshore, so a New York wind unit in these zones is offshore wind.
-const OFFSHORE_WIND_ZONES = ("J", "K")
+# The values of a wind unit's `technology`, and the name prefixes that genx-tools gives wind units after GenX's
+# technologies (src/genx.jl in NY-Energy-Transition/genx-tools)
+const WIND_TECHNOLOGIES = Dict("offshore_wind" => "wind_offshore", "onshore_wind" => "wind_onshore")
+const WIND_NAME_PREFIXES = ("offshorewind_" => "wind_offshore", "landbasedwind_" => "wind_onshore",
+                            "onshore_wind_turbine_" => "wind_onshore")
+
+"""
+    wind_type(name, technology)
+
+`wind_offshore` or `wind_onshore` for a wind unit: from `technology` (`offshore_wind` or `onshore_wind`) if it is not
+empty, otherwise from the start of the unit's name (WIND_NAME_PREFIXES). `nothing` if `technology` is another value,
+or if it is empty and no prefix matches.
+"""
+function wind_type(name, technology)
+    if !(ismissing(technology) || isempty(strip(string(technology))))
+        return get(WIND_TECHNOLOGIES, strip(string(technology)), nothing)
+    end
+    for (prefix, type) in WIND_NAME_PREFIXES
+        startswith(string(name), prefix) && return type
+    end
+    return nothing
+end
 
 """
     thermal_type(unit_type, fuel)
 
-The generation type of a thermal unit from its `UnitType` and `FuelType` (thermal_config.csv): `nuclear`, `hydrogen`
-and `coal` by fuel; `gas_oil_steam` for a steam turbine burning natural gas or oil; `oil` for any other unit
+The generation type of a thermal unit from its `UnitType` and `FuelType` (thermal_config.csv): `nuclear` for
+`FuelType` Nuclear or Uranium (as genx-tools writes the neighbors' nuclear) or `UnitType` Nuclear; `hydrogen` and
+`coal` by fuel; `gas_oil_steam` for a steam turbine burning natural gas or oil; `oil` for any other unit
 burning Fuel Oil 2, Fuel Oil 6 or Kerosene; `gas_cc` for a natural gas combined cycle; `gas_ct` for a natural gas
 combustion turbine, jet engine or internal combustion engine; `other_thermal` otherwise.
 """
 function thermal_type(unit_type, fuel)
     u = lowercase(strip(string(unit_type)))
     f = lowercase(strip(string(fuel)))
-    f == "nuclear" && return "nuclear"
+    (f in ("nuclear", "uranium") || u == "nuclear") && return "nuclear"
     f == "hydrogen" && return "hydrogen"
     f == "coal" && return "coal"
     gas = f in ("natural gas", "ng")
@@ -38,19 +58,20 @@ end
 
 """
     unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
-                 neighbor_units=nothing, neighbor_thermal=nothing)
+                 neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
 
 One row per unit that the model dispatches, from the tables that build them (config/gen and, with neighbors "nodes",
-`neighbor_units` from build_neighbors! and config/neighbors/thermal_config.csv): `unit`, `type` (GENERATION_TYPES or
-STORAGE_TYPES), `zone` (a New York zone or a neighbor region), `bus`, `capacity_mw` (Pmax, or a storage unit's power)
-and, for a unit whose fuel is counted, `fuel` (otherwise ""), `heat_rate` (MMBtu/MWh) and `no_load` (MMBtu/h). Fuel is
-counted for New York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units with a
-`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_
-units, the Sources and the flexible demand devices are not units here. Stops with an error if a unit name repeats or a
-counted fuel has no CO2 factor in CO2_KG_PER_MMBTU, before the simulation starts.
+`neighbor_units` from build_neighbors! and config/neighbors/thermal_config.csv and renewable_config.csv): `unit`,
+`type` (GENERATION_TYPES or STORAGE_TYPES), `zone` (a New York zone or a neighbor region), `bus`, `capacity_mw` (Pmax,
+or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherwise ""), `heat_rate` (MMBtu/MWh) and
+`no_load` (MMBtu/h). A wind unit's type comes from wind_type. Fuel is counted for New York's thermal and hydrogen
+units, as in co2_by_unit.csv, and for the neighbors' thermal units with a `fuel_price_column`; the neighbors' units
+with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_ units, the Sources and the flexible demand
+devices are not units here. Stops with an error, before the simulation starts, if a unit name repeats, wind_type
+gives no type for a wind unit, or a counted fuel has no CO2 factor in CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
-                      neighbor_units=nothing, neighbor_thermal=nothing)
+                      neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
     cat = DataFrame(unit=String[], type=String[], zone=String[], bus=Int[], capacity_mw=Float64[], fuel=String[],
                     heat_rate=Float64[], no_load=Float64[])
     add!(unit, type, zone, bus, cap; fuel="", heat_rate=0.0, no_load=0.0) =
@@ -69,9 +90,11 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
     for r in eachrow(hydro_large)
         add!(r.Name, "hydro", r.zone, r.bus_id, hydro_cap[string(r.Name)])
     end
+    technology(r) = hasproperty(r, :technology) ? r.technology : missing
+    untyped_wind = String[]
     for r in eachrow(wind)
-        add!(r.Name, string(r.zone) in OFFSHORE_WIND_ZONES ? "wind_offshore" : "wind_onshore", r.zone, r.bus_id,
-             r.Pmax)
+        type = wind_type(r.Name, technology(r))
+        type === nothing ? push!(untyped_wind, string(r.Name)) : add!(r.Name, type, r.zone, r.bus_id, r.Pmax)
     end
     for r in eachrow(solar_upv)
         add!(r.Name, "solar_upv", r.zone, r.bus_id, r.Pmax)
@@ -85,10 +108,13 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
     uncounted = String[]
     if neighbor_units !== nothing
         th = Dict(string(r.Name) => r for r in eachrow(neighbor_thermal))
-        by_technology = Dict("wind" => "wind_onshore", "solar" => "solar_upv", "hydro" => "hydro",
-                             "storage" => "battery")
+        ren = neighbor_renewable === nothing ? Dict() : Dict(string(r.Name) => r for r in eachrow(neighbor_renewable))
+        by_technology = Dict("solar" => "solar_upv", "hydro" => "hydro", "storage" => "battery")
         for u in eachrow(neighbor_units)
-            if u.technology == "thermal"
+            if u.technology == "wind"
+                type = wind_type(u.unit, haskey(ren, u.unit) ? technology(ren[u.unit]) : missing)
+                type === nothing ? push!(untyped_wind, u.unit) : add!(u.unit, type, u.region, u.bus, u.pmax_mw)
+            elseif u.technology == "thermal"
                 r = th[u.unit]
                 priced = !ismissing(r.fuel_price_column) && !isempty(strip(string(r.fuel_price_column)))
                 # build_neighbors! accepts a priced unit whose fuel ACORN does not know (with a warning); its fuel
@@ -104,6 +130,12 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
             end
         end
     end
+    isempty(untyped_wind) ||
+        error("cannot tell offshore from onshore wind for these wind units: " *
+              "$(join(first(untyped_wind, 5), ", "))$(length(untyped_wind) > 5 ? ", ..." : ""). Give each a " *
+              "technology of offshore_wind or onshore_wind in config/gen/wind_config.csv (or " *
+              "config/neighbors/renewable_config.csv), or leave technology empty and start the name as genx-tools " *
+              "does: " * join(first.(WIND_NAME_PREFIXES), "..., ") * "...")
     allunique(cat.unit) || error("unit names repeat across the generator tables: " *
                                  join(unique(cat.unit[nonunique(cat[!, [:unit]])]), ", "))
     isempty(uncounted) || @warn "zonal.nc and unit_summary.csv count no fuel or CO2 for the neighbor units whose " *
@@ -503,9 +535,11 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
                attrib=["long_name" => "1 for a New York zone, 0 for a neighbor region or external area"])
         defVar(ds, "zone_pair_from", [String(first(split(p, "->"))) for p in pairs], ("zone_pair",))
         defVar(ds, "zone_pair_to", [String(last(split(p, "->"))) for p in pairs], ("zone_pair",))
-        # `dims` in the order xarray reads (time first); NCDatasets reverses the order of a Julia array's dimensions
+        # `dims` in the order xarray reads (time first); NCDatasets reverses the order of a Julia array's dimensions.
+        # Stored as float32, about seven significant digits, which halves the file's size; the sums above are in
+        # float64.
         put(name, a, dims, unit, long_name) =
-            defVar(ds, name, permutedims(a, ndims(a):-1:1), reverse(dims); deflatelevel=4, shuffle=true,
+            defVar(ds, name, Float32.(permutedims(a, ndims(a):-1:1)), reverse(dims); deflatelevel=4, shuffle=true,
                    attrib=["units" => unit, "long_name" => long_name])
         tz, tzt, tzs = ("time", "zone"), ("time", "zone", "type"), ("time", "zone", "storage_type")
         put("generation_mw", generation, tzt, "MW", "generation by type")
