@@ -1,4 +1,5 @@
 # src/run_year.jl
+const SCRIPT_START = time()   # timing.json's stage_seconds count from here; Julia's own startup is not in them
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
@@ -15,6 +16,12 @@ include(joinpath(@__DIR__, "post_process.jl"))
 include(joinpath(@__DIR__, "neighbors.jl"))
 include(joinpath(@__DIR__, "hydro_periods.jl"))
 include(joinpath(@__DIR__, "flexible_demand.jl"))
+
+# timing.json records each stage's seconds and the process's peak memory at the stage's end. Sys.maxrss() only
+# grows, so the stage at which it jumps is the one that set the peak.
+stage_marks = Tuple{String, Float64, Int}[("start", SCRIPT_START, 0)]
+mark_stage!(name) = push!(stage_marks, (name, time(), Int(Sys.maxrss())))
+mark_stage!("packages")
 
 
 # Reserve requirements and the units that provide them count only the components for which `keep` is true (with
@@ -101,6 +108,8 @@ storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
 external_buses       = get(config, "external_buses", false)
+warm_start           = get(config, "warm_start", false)
+branch_flow_limits   = get(config, "branch_flow_limits", "auto")
 # NYSERDA's 2040 values (FLEX_DEFAULTS in src/flexible_demand.jl) apply without the key and to any component or field
 # it leaves out
 flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
@@ -110,6 +119,8 @@ export_price isa Real && export_price >= 0 || error("export_price must be a non-
 storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
     error("storage_discharge_cost must be a non-negative number (\$/MWh)")
 storage_reservation isa Bool || error("storage_reservation must be true or false")
+warm_start isa Bool || error("warm_start must be true or false")
+branch_flow_limits in ("auto", "always") || error("branch_flow_limits must be \"auto\" or \"always\"")
 hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
 external_buses isa Bool || error("external_buses must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
@@ -830,6 +841,21 @@ if neighbors !== nothing
         @error "The neighbors' placement check failed" exception=(e, catch_backtrace())
     end
 end
+mark_stage!("system")
+
+# A branch with no rating in the network data gets 99999 MW (above), which never binds, yet the flow limits of the
+# branches (two rows per branch and hour, each over every bus's injection) hold most of the model's nonzeros and
+# slow every solve. With branch_flow_limits "auto", the branches have no flow limits when none of them has a rating
+# and neither hourly ratings nor branch duals need the limits. StaticBranchUnbounded still builds the branches'
+# flows (PTDFBranchFlow), which the interfaces sum and the results store.
+rated_branches = PSY.with_units_base(sys, UnitSystem.NATURAL_UNITS) do
+    count(b -> PSY.get_rating(b) < 99000.0, get_components(Line, sys)) +
+    count(b -> PSY.get_rating(b) < 99000.0, get_components(Transformer2W, sys))
+end
+branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || transmission_ratings == "dynamic" ||
+                     price_duals ? StaticBranch : StaticBranchUnbounded
+println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating)")
+
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
                          duals=price_duals ? [CopperPlateBalanceConstraint] : DataType[]),
@@ -842,8 +868,8 @@ set_device_model!(template_uc, DeviceModel(PSY.Source, ImportExportSourceModel;
 set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
 set_device_model!(template_uc, DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves;
                                            attributes=Dict{String, Any}("reservation" => storage_reservation)))
-set_device_model!(template_uc, DeviceModel(Transformer2W, StaticBranch; duals=branch_duals))
-set_device_model!(template_uc, DeviceModel(Line, StaticBranch; duals=branch_duals))
+set_device_model!(template_uc, DeviceModel(Transformer2W, branch_formulation; duals=branch_duals))
+set_device_model!(template_uc, DeviceModel(Line, branch_formulation; duals=branch_duals))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
@@ -872,9 +898,11 @@ models = SimulationModels(
             name="UC",
             optimizer=solver,
             initialize_model=false,
-            optimizer_solve_log_print=true,
+            optimizer_solve_log_print=false,
             check_numerical_bounds=false,
-            warm_start=true,
+            # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
+            # made each LP step 5-10 times slower, and Gurobi uses start values only for MIPs
+            warm_start=warm_start,
             system_to_file=false,
             store_variable_names=false
         ),
@@ -905,12 +933,12 @@ println("Building simulation for year $(sim_year) ($(steps) steps from $(initial
 build_status = nothing
 build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
-uc_model = first(PSI.get_decision_models(models))
-serialize_optimization_model(uc_model)
-println("JuMP model serialized to $(PSI.get_output_dir(uc_model))")
+mark_stage!("build")
 println("Executing simulation...")
-execute_seconds = @elapsed execute!(sim, enable_progress_bar=true)
+# A 128 MiB store cache instead of PowerSimulations' 1024: the cache only holds results waiting to be written
+execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128)
 println("  Executed in $(round(execute_seconds; digits=1)) s")
+mark_stage!("execute")
 
 
 ###############################################################################
@@ -953,6 +981,7 @@ flex_shifted = nrow(flex_devices) > 0 ? export_flexible_demand(results_uc, resul
                Dict(c => 0.0 for c in FLEX_COMPONENTS)
 price_duals && write_price_inputs(ptdf, sys, results_path)
 
+mark_stage!("post_process")
 open(joinpath(results_path, "timing.json"), "w") do io
     JSON.print(io, Dict(
         "schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name,
@@ -962,6 +991,11 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(optimizer_stats.solve_time),
         "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
+        "stage_seconds" => Dict(stage_marks[i][1] => round(stage_marks[i][2] - stage_marks[i - 1][2]; digits=2)
+                                for i in 2:length(stage_marks)),
+        "stage_peak_memory_gb" => Dict(m[1] => round(m[3] / 2^30; digits=3) for m in stage_marks[2:end]),
+        "julia_threads" => Threads.nthreads(),
+        "solver_package_version" => string(pkgversion(solver_name == "gurobi" ? Gurobi : HiGHS)),
         "objective_total" => total_objective,
         "flexible_demand_shifted_mwh" => flex_shifted,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
@@ -974,6 +1008,9 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "storage_reservation" => storage_reservation,
                           "hydro_energy_periods" => hydro_energy_periods,
                           "external_buses" => build_external,
+                          "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
+                          "branch_formulation" => string(nameof(branch_formulation)),
+                          "threads" => solver_threads, "time_limit" => time_limit,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end

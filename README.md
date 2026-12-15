@@ -370,6 +370,14 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
+- `warm_start`: `true` gives the solver the previous step's solution as a starting point. Default `false`: HiGHS
+  then discards the basis it would otherwise reuse from the previous solve, which made each linear step 5 to 10 times
+  slower, and Gurobi uses starting points only in mixed-integer problems.
+- `branch_flow_limits`: `"auto"` (default) or `"always"`. A branch with no rating in the network data gets 99999 MW,
+  which never binds. With `"auto"`, the branches have no flow limits when none of them has a real rating, the
+  ratings are static and `price_duals` is false; their flows are still computed, limited through the interfaces
+  and stored. Their limit constraints hold most of the model's nonzeros, and dropping them made each step 3 to 5
+  times faster with HiGHS, at the same objective. `"always"` keeps the limits.
 - `price_duals`: `true` records balance, branch and interface duals and writes `ptdf.csv` and
   `interface_branches.csv`; `scripts/nodal_prices.py` turns them into hourly nodal and zonal prices. Default `false`.
 - `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM and IESO as load and generators on
