@@ -105,7 +105,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 | `config/neighbors/loads.csv` | region, bus_id, share; regions `ISONE`, `PJM_East`, `PJM_Rest`, `IESO`; each region's shares sum to 1 |
 | `config/neighbors/monthly_factors.csv` | month, factor; 12 rows |
 | `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh) |
-| `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); for `zonal.nc`'s types, a wind row needs `technology` (`onshore_wind` or `offshore_wind`, as genx-tools writes it) unless its name tells (`docs/outputs.md`) |
+| `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); a wind row needs `technology` `onshore_wind` or `offshore_wind` (genx-tools writes it), or a name with one of the prefixes in `docs/outputs.md`, or the run stops |
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
 | `config/neighbors/storage_config.csv` | optional; the columns of `config/gen/storage_config.csv`, plus `region` |
 | `neighbor_load_<year>.csv` | in `TIMESERIES_DIR`: `datetime` (2019 calendar, UTC), then `ISONE`, `PJM_East`, `PJM_Rest`, `IESO` in MW at the 2019 level |
@@ -152,7 +152,7 @@ Outputs, besides the usual files:
 - `interfaces.csv` includes the `Ties_*` interfaces, with their hourly limits (`lb_mw`, `ub_mw`) and slacks, and
   `IF_14` between PJM_East and PJM_Rest.
 - The CO2 and curtailment CSV files cover New York's units only. `zonal.nc` and `unit_summary.csv` also cover the
-  regions' units: their generation, available and curtailed power, and the fuel and CO2 of the units with a
+  neighbor regions' units: their generation, available and curtailed power, and the fuel and CO2 of the units with a
   `fuel_price_column` (gas and coal, as genx-tools writes them). The units with a constant `COST_1` (nuclear, biomass
   and hydrogen) burn no fuel in the model, so their fuel and CO2 are not counted.
 - The objective includes the neighbors' production cost, so it cannot be compared with a `"sources"` run's.
@@ -266,8 +266,9 @@ uses one `fuel_price_file` for every weather year.
   also includes the 1385 Northport–Norwalk cable).
 - Corridor limits: the corridors keep the limits of the `"sources"` model. A limit below the sum of a corridor's
   branch ratings would need a new column in `external_interconnects.csv`.
-- Neighbor pumped storage is not in the inputs. The neighbors' CO2 and curtailment are in `zonal.nc` and
-  `unit_summary.csv` only, and their CO2 leaves out biomass.
+- Neighbor pumped storage has no table of its own: genx-tools writes it into `storage_config.csv` with the batteries,
+  so ACORN builds it like a battery and `zonal.nc` types it `battery`. The neighbors' CO2 and curtailment are in
+  `zonal.nc` and `unit_summary.csv` only, and their CO2 leaves out biomass.
 - Which side sheds: New York's and the neighbors' shedding have the same penalty (`load_shed_penalty`). In an hour when
   both shed and the network can carry 1 MW more from one to the other within its limits, moving 1 MW of shedding from
   one side to the other leaves the objective unchanged, so the split between New York's and a neighbor's unserved
