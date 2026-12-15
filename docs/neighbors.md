@@ -151,7 +151,10 @@ Outputs, besides the usual files:
 - `zone_flows.csv` includes the links' flows. `ties.csv` lists the HQ Sources only.
 - `interfaces.csv` includes the `Ties_*` interfaces, with their hourly limits (`lb_mw`, `ub_mw`) and slacks, and
   `IF_14` between PJM_East and PJM_Rest.
-- The CO2 and curtailment files cover New York's units only.
+- The CO2 and curtailment CSV files cover New York's units only. `zonal.nc` and `unit_summary.csv` also cover the
+  regions' units: their generation, available and curtailed power, and the fuel and CO2 of the units with a
+  `fuel_price_column` (gas and coal, as genx-tools writes them). The units with a constant `COST_1` (nuclear, biomass
+  and hydrogen) burn no fuel in the model, so their fuel and CO2 are not counted.
 - The objective includes the neighbors' production cost, so it cannot be compared with a `"sources"` run's.
 - `scripts/compare_runs.py` adds each region's hourly net flow into New York, from `neighbors.csv`, to the imports and
   exports.
@@ -263,7 +266,8 @@ uses one `fuel_price_file` for every weather year.
   also includes the 1385 Northport–Norwalk cable).
 - Corridor limits: the corridors keep the limits of the `"sources"` model. A limit below the sum of a corridor's
   branch ratings would need a new column in `external_interconnects.csv`.
-- Neighbor pumped storage, and the neighbors' CO2 and curtailment, are not in the inputs or outputs.
+- Neighbor pumped storage is not in the inputs. The neighbors' CO2 and curtailment are in `zonal.nc` and
+  `unit_summary.csv` only, and their CO2 leaves out biomass.
 - Which side sheds: New York's and the neighbors' shedding have the same penalty (`load_shed_penalty`). In an hour when
   both shed and the network can carry 1 MW more from one to the other within its limits, moving 1 MW of shedding from
   one side to the other leaves the objective unchanged, so the split between New York's and a neighbor's unserved
