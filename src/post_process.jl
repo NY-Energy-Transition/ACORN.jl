@@ -139,9 +139,8 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `ties.csv`: hourly import and export per Source with its zone and caps;
 - `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
   "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps; with the external
-  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is PowerSimulations' InterfaceTotalFlow, the
-  directed sum of the interface's flows plus slack_up_mw less slack_down_mw: slack_down_mw is flow above ub_mw and
-  slack_up_mw flow below lb_mw;
+  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the directed sum of the interface's branch
+  flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM_East, PJM_Rest, IESO), and the PTDF reference-bus slack (unserved:
   SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -272,6 +271,9 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         ifl.ub_mw = [limit(i, n, :ub) for (i, n) in zip(h, ifl.interface)]
         ifl.slack_up_mw = [get(slack, (:up, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
         ifl.slack_down_mw = [get(slack, (:dn, n, t), 0.0) for (n, t) in zip(ifl.interface, ifl.DateTime)]
+        # PowerSimulations' InterfaceTotalFlow adds the up slack to the branch flows and subtracts the down slack
+        # (PowerSimulations 0.33.5, services_models/transmission_interface.jl); flow_mw is the branch flows alone
+        ifl.flow_mw .= ifl.flow_mw .- ifl.slack_up_mw .+ ifl.slack_down_mw
         sort!(ifl, [:interface, :DateTime])
         CSV.write(joinpath(path, "interfaces.csv"), ifl)
     end

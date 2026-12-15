@@ -36,7 +36,10 @@ a sequence of optimization problems that minimize operating cost, each looking `
 - Outputs: hourly results by zone (generation by type, storage, load, flexible demand, imports, exports and flows
   between zones, unserved energy, CO2, fuel, costs, reserves and, as an option, prices) in `zonal.nc`; flows on
   branches, interfaces and ties, unserved energy, curtailment and CO2 emissions in CSV files; and, as an option,
-  PowerSimulations' own tables.
+  PowerSimulations' own tables. With `neighbors: "nodes"`, `zonal.nc` and `unit_summary.csv` also give the CO2 of
+  NEISO, PJM and IESO, from their units with a fuel price (gas and coal, as genx-tools writes them); their biomass
+  units have a constant cost and burn no fuel in the model, so it is not counted. With `"sources"`, ACORN counts no
+  CO2 for the imports.
 
 ## Journal reference
 

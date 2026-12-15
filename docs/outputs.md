@@ -47,7 +47,7 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM
 | `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus |
 | `zone_flows.csv` | always | hour | `DateTime`, then one column per pair of zones or regions that a branch or link connects, `<from>-><to>`: net flow from the first to the second |
 | `ties.csv` | always | hour and `Source` | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` |
-| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw`, `lb_mw`, `ub_mw`, `slack_up_mw`, `slack_down_mw` |
+| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw` (the directed sum of the interface's branch flows), `lb_mw`, `ub_mw`, `slack_up_mw` (flow below `lb_mw`), `slack_down_mw` (flow above `ub_mw`) |
 | `unserved_by_zone.csv` | always | hour | `DateTime`, one column per NY zone (then per neighbor region), `reference_bus_unserved_mw`, `reference_bus_excess_mw` |
 | `unserved_by_bus.csv` | always | hour and shed unit, hours with shedding only | `DateTime`, `unit`, `bus`, `zone`, `shed_mw` |
 | `unserved_summary.csv` | always | NY zone, plus one row for the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
@@ -71,9 +71,9 @@ The docstrings of `export_network_flows` and `export_curtailment` (`src/post_pro
 
 ## zonal.nc
 
-`zonal.nc` holds hourly results by zone in one NetCDF file. Each result array is stored as 64-bit floats and
-compressed losslessly with zlib and the shuffle filter. `src/zonal_results.jl` writes it from PowerSimulations'
-results, in every run. It has these dimensions:
+`zonal.nc` holds hourly results by zone in one NetCDF file. `src/zonal_results.jl` sums PowerSimulations' results in
+64-bit floats and stores each array as 32-bit floats (about seven significant digits), compressed with zlib and the
+shuffle filter. It writes the file in every run. It has these dimensions:
 
 - `time`: the simulated hours (2019 timestamps, as in the CSV files).
 - `zone`: New York's zones with load (A to K), then the other areas of the network's buses, each group sorted. With
@@ -95,7 +95,8 @@ Each unit's generation type comes from the table that builds it. For a thermal u
 `thermal_config.csv`), the first of the rules from `nuclear` to `other_thermal` that fits its `UnitType` and
 `FuelType` sets the type:
 
-- `nuclear`: `nuclear_config.csv`, and a neighbor's thermal unit with `FuelType` Nuclear;
+- `nuclear`: `nuclear_config.csv`, and a neighbor's thermal unit with `FuelType` Nuclear or Uranium (as genx-tools
+  writes them) or `UnitType` Nuclear;
 - `hydrogen`: `hydrogen_config.csv`, and a neighbor's thermal unit with `FuelType` Hydrogen;
 - `coal`: `FuelType` Coal;
 - `gas_oil_steam`: `UnitType` Steam Turbine burning natural gas (`FuelType` Natural Gas or NG) or oil (Fuel Oil 2,
@@ -105,8 +106,13 @@ Each unit's generation type comes from the table that builds it. For a thermal u
 - `gas_ct`: natural gas, `UnitType` Combustion Turbine, Jet Engine or Internal Combustion;
 - `other_thermal`: any other thermal unit;
 - `hydro`: large hydro (the rows of `hydro_config.csv` that are not `is_small`), and the neighbors' hydro;
-- `wind_onshore`: `wind_config.csv` outside zones J and K, and the neighbors' wind;
-- `wind_offshore`: `wind_config.csv` in zones J and K, where all of New York's offshore wind connects;
+- `wind_onshore` and `wind_offshore`: New York's wind (`wind_config.csv`) and the neighbors' (the `wind` rows of
+  `config/neighbors/renewable_config.csv`), by technology. A unit's `technology` sets its type: `onshore_wind` or
+  `offshore_wind`, as in `test_run`'s table and genx-tools' neighbor tables. A unit without a `technology` value gets
+  its type from the start of its name, as genx-tools names New York's wind after GenX's technologies: `offshorewind_`
+  for offshore wind, `landbasedwind_` or `onshore_wind_turbine_` for onshore wind. The run stops with an error, before
+  the simulation, if a unit's `technology` is any other value, or if it has none and its name starts with none of
+  these prefixes;
 - `solar_upv`: `solar_upv_config.csv`, and the neighbors' solar.
 
 Distributed solar and small hydro are not generation types: ACORN subtracts them from the load, and `zonal.nc` gives
@@ -144,8 +150,11 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   at the zone's buses are added.
 - `source_import_mw` and `source_export_mw` (time, zone; MW): imports from and exports to the Sources at the zone's
   buses, as in `ties.csv`.
-- `co2_t` (time, zone; t): CO2 emitted by the units whose fuel is counted; for New York's zones, as in
-  `co2_hourly_by_zone.csv`, which leaves out the neighbor regions.
+- `co2_t` (time, zone; t): CO2 emitted by the units whose fuel is counted (below); for New York's zones, as in
+  `co2_hourly_by_zone.csv`, which leaves out the neighbor regions. The neighbor regions' CO2 is available only with
+  `neighbors: "nodes"`. With `neighbors: "sources"`, ACORN counts no CO2 for the Sources' imports. Biomass CO2 is not
+  counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
+  and burn no fuel in the model.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
   output above 0.000001 MW.
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
@@ -176,7 +185,9 @@ sum over types of generation_mw + sum over storage types of storage_discharge_mw
 ```
 
 with `reference_bus_unserved_mw` added on the left and `reference_bus_excess_mw` on the right for the zone of the
-reference bus. The run prints the largest hourly residual of any zone, and warns if it is above 0.1 MW.
+reference bus. The run prints the largest hourly residual of any zone, from its 64-bit sums, and warns if it is above
+0.1 MW. Summed from the file's 32-bit values, the balance holds to about seven significant digits of its largest
+term.
 
 The LMP of bus b in hour t is the change in cost from serving one more MW at the bus. `bus_lmps` in
 `src/zonal_results.jl` and `scripts/nodal_prices.py` compute it the same way:
@@ -232,7 +243,9 @@ demand devices), with its totals over the simulated hours:
 
 Fuel is counted for New York's thermal and hydrogen units, as in `co2_by_unit.csv`, and for the neighbors' thermal
 units with a `fuel_price_column` and a fuel that `CO2_KG_PER_MMBTU` (`src/post_process.jl`) lists; the run warns about
-the others. The neighbors' units with a constant marginal cost (`COST_1`) burn no fuel in the model.
+the others. genx-tools gives the neighbors' gas and coal units a fuel price column. The neighbors' units with a
+constant marginal cost (`COST_1`: nuclear, biomass and hydrogen, as genx-tools writes them) burn no fuel in the model,
+so neither `zonal.nc` nor `unit_summary.csv` counts fuel or CO2 for them.
 
 ## results.nc
 
@@ -277,11 +290,15 @@ CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tabl
 
 Version 3 adds `zonal.nc` and `unit_summary.csv` to every run and writes `results.nc` only with `results_detail:
 "full"`; version 2 wrote `results.nc` in every run. `timing.json`'s options gain `results_detail`. `interfaces.csv`'s
-`slack_up_mw` and `slack_down_mw`, which earlier versions wrote as 0 in every hour, now hold the slacks. The other files
-are unchanged. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
-`zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load from `zonal.nc`; both still read the results of
-earlier versions. `scripts/nodal_prices.py` reads the duals from `results.nc`, so it needs a run with `results_detail:
-"full"`.
+`slack_up_mw` and `slack_down_mw`, which earlier versions wrote as 0 in every hour, now hold the slacks, and its
+`flow_mw` is the directed sum of the interface's branch flows: earlier versions wrote PowerSimulations'
+`InterfaceTotalFlow`, which adds the up slack and subtracts the down slack (the values version 3 writes in `slack_up_mw`
+and `slack_down_mw`), so it stayed within the limits even when the branch flows passed them. `zone_flows.csv` now counts
+merged parallel circuits between zones, which changes its values only for a network where such a circuit joins two zones
+(none in `test_run`). The other files are unchanged. `scripts/compare_runs.py` reads New York's hydrogen generation from
+`co2_by_unit.csv` and its peak from `zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load from `zonal.nc`;
+both still read the results of earlier versions. `scripts/nodal_prices.py` reads the duals from `results.nc`, so it
+needs a run with `results_detail: "full"`.
 
 Version 2 writes PowerSimulations' tables to `results.nc`. Version 1 wrote them as CSV files, `<key>_UC.csv`, in long
 form (`DateTime`, `name`, `value`), and a batch job packed them into `results.nc`.
