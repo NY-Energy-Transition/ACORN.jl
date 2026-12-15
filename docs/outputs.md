@@ -47,7 +47,7 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM
 | `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus |
 | `zone_flows.csv` | always | hour | `DateTime`, then one column per pair of zones or regions that a branch or link connects, `<from>-><to>`: net flow from the first to the second |
 | `ties.csv` | always | hour and `Source` | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` |
-| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw`, `lb_mw`, `ub_mw`, `slack_up_mw`, `slack_down_mw` |
+| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw` (the directed sum of the interface's branch flows), `lb_mw`, `ub_mw`, `slack_up_mw` (flow below `lb_mw`), `slack_down_mw` (flow above `ub_mw`) |
 | `unserved_by_zone.csv` | always | hour | `DateTime`, one column per NY zone (then per neighbor region), `reference_bus_unserved_mw`, `reference_bus_excess_mw` |
 | `unserved_by_bus.csv` | always | hour and shed unit, hours with shedding only | `DateTime`, `unit`, `bus`, `zone`, `shed_mw` |
 | `unserved_summary.csv` | always | NY zone, plus one row for the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
@@ -281,9 +281,11 @@ CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tabl
 
 Version 3 adds `zonal.nc` and `unit_summary.csv` to every run and writes `results.nc` only with `results_detail:
 "full"`; version 2 wrote `results.nc` in every run. `timing.json`'s options gain `results_detail`. `interfaces.csv`'s
-`slack_up_mw` and `slack_down_mw`, which earlier versions wrote as 0 in every hour, now hold the slacks. The other files
-are unchanged. `test_run`'s `config/gen/wind_config.csv` gains a `technology` column, from which `zonal.nc` takes its
-wind types. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
+`slack_up_mw` and `slack_down_mw`, which earlier versions wrote as 0 in every hour, now hold the slacks, and its
+`flow_mw` is the directed sum of the interface's branch flows: earlier versions wrote PowerSimulations'
+`InterfaceTotalFlow`, which adds `slack_up_mw` and subtracts `slack_down_mw`, so it never passed the limits. The other
+files are unchanged. `test_run`'s `config/gen/wind_config.csv` gains a `technology` column, from which `zonal.nc` takes
+its wind types. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
 `zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load from `zonal.nc`; both still read the results of
 earlier versions. `scripts/nodal_prices.py` reads the duals from `results.nc`, so it needs a run with `results_detail:
 "full"`.
