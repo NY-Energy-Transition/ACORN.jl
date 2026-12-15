@@ -336,7 +336,8 @@ let import_price = Dict(a => max(Float64(config["interconnect_prices"][a]), 0.0)
 end
 
 # Aggregate corridor TransmissionInterface per unique `interface` (sum of per-row limits,
-# union of border_branches). Skip interfaces without border_branches (HQ).
+# union of border_branches). Skip interfaces without border_branches (HQ). A corridor counts each branch's flow into
+# New York, so that if_max_mw limits imports and if_min_mw exports, as for the Sources.
 iface_branches = Dict{String, Set{String}}()
 iface_ub = Dict{String, Float64}()
 iface_lb = Dict{String, Float64}()
@@ -356,9 +357,10 @@ for (iface, branches) in iface_branches
         name="IF_$(iface)_corridor",
         rating_lb=iface_lb[iface],
         rating_ub=iface_ub[iface],
-        ifdict=Dict(b => 1.0 for b in branches),
+        ifdict=into_new_york(sys, branches, SOURCE_REGION[String(iface)]),
     )
-    println("  Added IF_$(iface)_corridor: [$(iface_lb[iface]), $(iface_ub[iface])] MW over $(length(branches)) branches")
+    println("  Added IF_$(iface)_corridor: [$(iface_lb[iface]), $(iface_ub[iface])] MW into New York over " *
+            "$(length(branches)) branches")
 end
 
 

@@ -277,6 +277,26 @@ end
 const SOURCE_REGION = Dict("NEISO" => "ISONE", "PJM" => "PJM", "IESO" => "IESO")
 
 """
+    into_new_york(sys, branches, region)
+
+The direction of each border branch in `branches` (names) that counts its flow into New York from `region` as
+positive: 1.0 for a branch whose from-bus is in `region`, -1.0 for one whose to-bus is. For a TransmissionInterface's
+`direction_mapping`, so that its upper limit is on imports and its lower limit on exports.
+"""
+function into_new_york(sys, branches, region)
+    area(b) = PSY.get_name(PSY.get_area(b))
+    dirs = Dict{String, Float64}()
+    for b in branches
+        br = PSY.get_component(PSY.ACBranch, sys, b)
+        br === nothing && error("external_interconnects.csv: border branch $b is not in the system")
+        fa, ta = area(PSY.get_arc(br).from), area(PSY.get_arc(br).to)
+        (fa == region) != (ta == region) || error("border branch $b does not join $region and New York")
+        dirs[b] = fa == region ? 1.0 : -1.0
+    end
+    return dirs
+end
+
+"""
     add_tie_caps!(sys, df_ext, caps, penalty)
 
 With neighbors "nodes" and tie_limits "hourly", hold the flows between New York and ISO-NE, PJM and IESO within the
@@ -305,14 +325,8 @@ function add_tie_caps!(sys, df_ext, caps, penalty)
         nrow(rows) == 0 && continue
         ac = filter(has_branches, rows)
         nrow(ac) == 0 && error("external_interconnects.csv has no $iface Source with border branches")
-        dirs = Dict{String, Float64}()
-        for b in unique(vcat([strip.(split(string(r.border_branches), ",")) for r in eachrow(ac)]...))
-            br = PSY.get_component(PSY.ACBranch, sys, b)
-            br === nothing && error("external_interconnects.csv: border branch $b is not in the system")
-            fa, ta = area(PSY.get_arc(br).from), area(PSY.get_arc(br).to)
-            (fa == region) != (ta == region) || error("border branch $b does not join $region and New York")
-            dirs[b] = fa == region ? 1.0 : -1.0
-        end
+        branches = unique(vcat([strip.(split(string(r.border_branches), ",")) for r in eachrow(ac)]...))
+        dirs = into_new_york(sys, branches, region)
         push!(groups, (name="Ties_$(region)_AC", rows=ac, dirs=dirs, links=Pair{String, Float64}[]))
         for r in eachrow(filter(!has_branches, rows))
             ls = Pair{String, Float64}[]
