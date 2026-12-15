@@ -408,6 +408,11 @@ only on synthetic fleets, over 3 days.
 - The `-GurobiThreads` option of `run_simulation_parallel.ps1` sets the environment variable `GUROBI_THREADS`, which
   `src/FULL_SIMULATION.jl` does not read, so it does not change Gurobi's threads.
 
+## License
+
+ACORN.jl is licensed under the BSD 3-Clause License (`LICENSE`). The code and data taken from nygrid2sienna, and
+through it from NYgrid, remain under their own licenses; `THIRD_PARTY_NOTICES.md` lists them.
+
 ## Contribution Guidelines
 
 To propose a change, open a pull request at https://github.com/NY-Energy-Transition/ACORN.jl.
