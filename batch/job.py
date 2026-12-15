@@ -247,6 +247,10 @@ def main(argv=None):
             info["summary"] = {**summary(results), "julia_peak_memory_gb": peak_gb}
         else:
             packed.mkdir()
+            # The step trace of a run that failed or was killed stays in the staging folder (experiment-trace only)
+            trace = work / "output" / f".{int(row['year'])}.partial" / "step_trace.csv"
+            if trace.exists():
+                shutil.copy(trace, packed / "step_trace.csv")
         with open(work / "log.txt", "rb") as f, gzip.open(packed / "log.txt.gz", "wb") as g:
             shutil.copyfileobj(f, g)
         info["elapsed_min"] = round((time.time() - started) / 60, 1)

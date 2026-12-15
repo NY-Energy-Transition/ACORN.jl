@@ -18,6 +18,7 @@ include(joinpath(@__DIR__, "neighbors.jl"))
 include(joinpath(@__DIR__, "hydro_periods.jl"))
 include(joinpath(@__DIR__, "flexible_demand.jl"))
 include(joinpath(@__DIR__, "zonal_results.jl"))
+include(joinpath(@__DIR__, "step_trace.jl"))
 
 # timing.json records each stage's seconds and the process's peak memory up to the stage's end. Sys.maxrss() never
 # decreases, so the last stage that raised it set the peak.
@@ -1030,9 +1031,14 @@ build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
 mark_stage!("build")
 println("Executing simulation...")
+# step_trace.csv (src/step_trace.jl) is written in the staging folder, so that a run killed partway leaves it there, and
+# moves with the other outputs at the end
+trace_path = joinpath(staging_dir, "step_trace.csv")
+trace = StepTrace(trace_path, SCRIPT_START)
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
 # results until they are written and keeps recent variables and duals for reading.
-execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128)
+execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128, results_channel=trace)
+close(trace)
 println("  Executed in $(round(execute_seconds; digits=1)) s")
 mark_stage!("execute")
 
@@ -1141,6 +1147,7 @@ end
 # PowerSimulations' data store and serialized problems) ---
 psi_log = joinpath(results.path, "logs", "simulation.log")
 isfile(psi_log) && cp(psi_log, joinpath(results_path, "simulation.log"); force=true)
+mv(trace_path, joinpath(results_path, "step_trace.csv"))
 isdir(year_output_dir) && rm(year_output_dir; recursive=true)
 mv(results_path, year_output_dir)
 rm(staging_dir; recursive=true)

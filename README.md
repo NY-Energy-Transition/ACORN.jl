@@ -8,6 +8,16 @@ in Julia with PowerSimulations.jl 0.33.5. Until 2026-12-13 the repository was na
 weather-dependent transmission ratings (`preprocessing/`), the output files listed under Outputs, scripts for batch
 runs (`batch/`) and for analysis (`scripts/`), and the load model as a git submodule (`ny-load-model/`).
 
+> [!NOTE]
+> The branch experiment-trace is for the timing and memory experiments and will not be merged. On it, every run writes
+> `step_trace.csv` in the year's output folder: one line per step simulated, warm-up steps included, written and
+> flushed when the step ends, so a run killed partway keeps the lines of the steps it finished (in
+> `<OUTPUT_DIR>/.<year>.partial/`, which `batch/job.py` uploads with a failed job). The columns are `step`,
+> `timestamp` (the step's first hour), `elapsed_seconds` (since the script's first line), `step_seconds`, `rss_gb`
+> (the resident memory now: `VmRSS` from `/proc/self/status` on Linux, libuv's `uv_resident_set_memory` elsewhere),
+> `maxrss_gb` (`Sys.maxrss()`), `gc_live_gb` (`Base.gc_live_bytes()`) and `gc_seconds` (the GC's total time so far),
+> with memory in GB of 2^30 bytes. `src/step_trace.jl` describes the PowerSimulations hook it uses.
+
 ## Purpose
 
 ACORN simulates the grid one weather year at a time. It is built on
