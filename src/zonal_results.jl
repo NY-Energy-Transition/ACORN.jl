@@ -34,15 +34,16 @@ end
 """
     thermal_type(unit_type, fuel)
 
-The generation type of a thermal unit from its `UnitType` and `FuelType` (thermal_config.csv): `nuclear`, `hydrogen`
-and `coal` by fuel; `gas_oil_steam` for a steam turbine burning natural gas or oil; `oil` for any other unit
+The generation type of a thermal unit from its `UnitType` and `FuelType` (thermal_config.csv): `nuclear` for
+`FuelType` Nuclear or Uranium (as genx-tools writes the neighbors' nuclear) or `UnitType` Nuclear; `hydrogen` and
+`coal` by fuel; `gas_oil_steam` for a steam turbine burning natural gas or oil; `oil` for any other unit
 burning Fuel Oil 2, Fuel Oil 6 or Kerosene; `gas_cc` for a natural gas combined cycle; `gas_ct` for a natural gas
 combustion turbine, jet engine or internal combustion engine; `other_thermal` otherwise.
 """
 function thermal_type(unit_type, fuel)
     u = lowercase(strip(string(unit_type)))
     f = lowercase(strip(string(fuel)))
-    f == "nuclear" && return "nuclear"
+    (f in ("nuclear", "uranium") || u == "nuclear") && return "nuclear"
     f == "hydrogen" && return "hydrogen"
     f == "coal" && return "coal"
     gas = f in ("natural gas", "ng")

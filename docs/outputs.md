@@ -95,7 +95,8 @@ Each unit's generation type comes from the table that builds it. For a thermal u
 `thermal_config.csv`), the first of the rules from `nuclear` to `other_thermal` that fits its `UnitType` and
 `FuelType` sets the type:
 
-- `nuclear`: `nuclear_config.csv`, and a neighbor's thermal unit with `FuelType` Nuclear;
+- `nuclear`: `nuclear_config.csv`, and a neighbor's thermal unit with `FuelType` Nuclear or Uranium (as genx-tools
+  writes them) or `UnitType` Nuclear;
 - `hydrogen`: `hydrogen_config.csv`, and a neighbor's thermal unit with `FuelType` Hydrogen;
 - `coal`: `FuelType` Coal;
 - `gas_oil_steam`: `UnitType` Steam Turbine burning natural gas (`FuelType` Natural Gas or NG) or oil (Fuel Oil 2,
