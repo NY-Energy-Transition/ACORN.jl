@@ -67,3 +67,12 @@ def test_resubmit_ranges():
     collect = load("collect")
     assert collect.ranges([7, 3, 8, 9, 0, 1]) == "0-1,3,7-9"
     assert collect.ranges([]) == ""
+
+
+def test_peak_memory_of_a_child_killed_by_sigkill():
+    """child_peak_memory_gb still counts a child killed by SIGKILL, as Julia is when it exceeds its memory."""
+    import subprocess
+    job = load("job")
+    code = "import os, signal; b = b'x' * (300 * 2**20); os.kill(os.getpid(), signal.SIGKILL)"  # allocates 300 MB
+    assert subprocess.run([sys.executable, "-c", code]).returncode == -9
+    assert job.child_peak_memory_gb() >= 0.25

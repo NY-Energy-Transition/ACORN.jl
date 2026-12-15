@@ -961,6 +961,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "interval_h" => interval, "solver" => solver_name, "mip_gap" => mip_gap,
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(optimizer_stats.solve_time),
+        "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
         "objective_total" => total_objective,
         "flexible_demand_shifted_mwh" => flex_shifted,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
@@ -976,7 +977,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end
-println("Timing written to $(joinpath(results_path, "timing.json"))")
+println("Timing written to $(joinpath(results_path, "timing.json")); peak memory " *
+        "$(round(Int(Sys.maxrss()) / 2^30; digits=2)) GB")
 
 println("\nSimulation complete!")
 println("  Year:         $(sim_year)")
