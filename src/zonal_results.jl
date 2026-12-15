@@ -260,7 +260,7 @@ Write `zonal.nc`, the hourly results by zone, and `unit_summary.csv`, each unit'
 `path`; docs/outputs.md describes both. The zones are the areas of the system's buses: `ny_zones` (New York's zones
 with load) first, then the others (the neighbor regions with neighbors "nodes", the external areas with
 `external_buses`), each group sorted. `catalog` is
-from unit_catalog; `load_stages` maps each zone to its 8,760-hour series (MW) `gross` (the sum of the load components),
+from unit_catalog; `load_stages` maps each zone to its hourly series (MW) `gross` (the sum of the load components),
 `dpv` and `small_hydro` (the distributed solar and small hydro subtracted from it) and `dropped` (the part of them lost
 in hours when the clamp at 0 sets bus loads to 0); `flex_devices` is from add_flexible_demand!, `shed_units` from
 add_shed_units! (or nothing), `hydro_available` as for export_curtailment, `storage_discharge_cost` the option

@@ -3,7 +3,13 @@ const PSY = PowerSystems
 
 
 
+# The simulated year's hours, labeled with 2019 timestamps whatever the year: the hours of the outputs
 const TIMESTAMPS_2019 = DateTime("2019-01-01T00:00:00"):Hour(1):DateTime("2019-12-31T23:00:00")
+
+# The hours of the model's series: the year's, with the overlap's hours of the previous year before them and of the next
+# year after them (overlap_days, src/year_overlap.jl). FULL_SIMULATION.jl sets it once, before it builds the system.
+const MODEL_HOURS = Ref(TIMESTAMPS_2019)
+model_hours() = MODEL_HOURS[]
 
 
 
@@ -11,7 +17,7 @@ const TIMESTAMPS_2019 = DateTime("2019-01-01T00:00:00"):Hour(1):DateTime("2019-1
     subtract_from_load!(bus_load, gen_ts, gen_config)
 
 Subtract generator output from bus-level load in place.
-- bus_load: Dict{Int, Vector{Float64}}, keys are bus_ids, values are 8760 MW vectors.
+- bus_load: Dict{Int, Vector{Float64}}, keys are bus_ids, values are MW vectors over the model's hours.
 - gen_ts: DataFrame with `datetime` + one column per gen Name (normalized [0,1]).
 - gen_config: DataFrame with `Name`, `bus_id`, `Pmax`.
 """
@@ -167,7 +173,7 @@ function _add_thermal(
         device,
         PSY.SingleTimeSeries(
             "fuel_cost",
-            TimeArray(TIMESTAMPS_2019, fuel_cost_ts),
+            TimeArray(model_hours(), fuel_cost_ts),
             scaling_factor_multiplier=nothing,
         )
     )
@@ -273,7 +279,7 @@ function _add_hydro(
         device,
         PSY.SingleTimeSeries(
             "max_active_power",
-            TimeArray(TIMESTAMPS_2019, ts),
+            TimeArray(model_hours(), ts),
             scaling_factor_multiplier=PSY.get_max_active_power,
         )
     )
@@ -342,7 +348,7 @@ function _add_wind(sys, bus::PSY.Bus, name, rating, op_cost, re_ts)
         wind,
         PSY.SingleTimeSeries(
             "max_active_power",
-            TimeArray(TIMESTAMPS_2019, re_ts),
+            TimeArray(model_hours(), re_ts),
             scaling_factor_multiplier=PSY.get_max_active_power,
         )
     )
@@ -370,7 +376,7 @@ function _add_upv(sys, bus::PSY.Bus, name, rating, op_cost, re_ts)
         solar,
         PSY.SingleTimeSeries(
             "max_active_power",
-            TimeArray(TIMESTAMPS_2019, re_ts),
+            TimeArray(model_hours(), re_ts),
             scaling_factor_multiplier=PSY.get_max_active_power,
         )
     )
@@ -423,7 +429,7 @@ function _build_load(sys, bus::PSY.Bus, name, load_ts)
             load,
             PSY.SingleTimeSeries(
                 "max_active_power",
-                TimeArray(TIMESTAMPS_2019, load_ts),
+                TimeArray(model_hours(), load_ts),
                 scaling_factor_multiplier=PSY.get_max_active_power,
             )
         )
@@ -433,7 +439,7 @@ function _build_load(sys, bus::PSY.Bus, name, load_ts)
             load,
             PSY.SingleTimeSeries(
                 "max_active_power",
-                TimeArray(TIMESTAMPS_2019, load_ts / minimum(load_ts)),
+                TimeArray(model_hours(), load_ts / minimum(load_ts)),
                 scaling_factor_multiplier=PSY.get_max_active_power,
             )
         )
@@ -443,7 +449,7 @@ function _build_load(sys, bus::PSY.Bus, name, load_ts)
             load,
             PSY.SingleTimeSeries(
                 "max_active_power",
-                TimeArray(TIMESTAMPS_2019, load_ts / maximum(load_ts)),
+                TimeArray(model_hours(), load_ts / maximum(load_ts)),
                 scaling_factor_multiplier=PSY.get_max_active_power,
             )
         )

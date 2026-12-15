@@ -19,6 +19,8 @@
 #                             and exporting in the same hour
 #   solver                    "gurobi"* | "highs"; mip_gap (1e-2), time_limit (10000 s), threads (solver default)
 #   start_step, max_steps     a window of the year: steps start_step (1) .. start_step + max_steps - 1
+#   overlap_days              0* .. 31              days of the previous and next years' series around the year
+#                             (src/year_overlap.jl); the outputs keep the year's hours
 #   price_duals               true | false*         record balance, branch and interface duals, add zonal LMPs to
 #                             zonal.nc, and write ptdf.csv and interface_branches.csv
 #   results_detail            "zonal"* | "full"     "full" also writes PowerSimulations' tables to results.nc; every
@@ -42,36 +44,27 @@ is_corridor(name) = endswith(name, "_corridor")
 # The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
 is_tie_cap(name) = startswith(name, "Ties_")
 
-function read_hourly_csv(path)
-    isfile(path) || error("missing input $path")
-    df = CSV.read(path, DataFrame)
-    nrow(df) == length(TIMESTAMPS_2019) ||
-        error("$path has $(nrow(df)) rows; expected $(length(TIMESTAMPS_2019)) (sienna_ny's 2019 calendar)")
-    "datetime" in names(df) && DataFrames.select!(df, DataFrames.Not("datetime"))
-    return df
-end
-
-_ts(name, values) = PSY.SingleTimeSeries(name, TimeArray(TIMESTAMPS_2019, Float64.(values)); scaling_factor_multiplier=nothing)
+_ts(name, values) =
+    PSY.SingleTimeSeries(name, TimeArray(model_hours(), Float64.(values)); scaling_factor_multiplier=nothing)
 
 """
-    attach_interface_ratings!(sys, file, internal_names; static=String[])
+    attach_interface_ratings!(sys, df, file, internal_names; static=String[])
 
-Attach the hourly derating of the internal interfaces, as fractions of their static limits. The same ratio scales both
-directions. An interface without a column keeps ratio 1 (it still needs the series: VariableMaxInterfaceFlow is
-applied to every internal interface), with a warning unless it is in `static`, as the interface between PJM_East and
-PJM_Rest is.
+Attach the hourly derating of the internal interfaces, as fractions of their static limits, from `df` (`file`, read
+with `read_hourly_csv`). The same ratio scales both directions. An interface without a column keeps ratio 1 (it still
+needs the series: VariableMaxInterfaceFlow is applied to every internal interface), with a warning unless it is in
+`static`, as the interface between PJM_East and PJM_Rest is.
 """
-function attach_interface_ratings!(sys, file, internal_names; static=String[])
-    df = read_hourly_csv(file)
+function attach_interface_ratings!(sys, df, file, internal_names; static=String[])
     for name in internal_names
         iface = PSY.get_component(PSY.TransmissionInterface, sys, name)
         if name in static
-            ratio = ones(length(TIMESTAMPS_2019))
+            ratio = ones(nrow(df))
         elseif name in names(df)
             ratio = Float64.(df[!, name])
         else
             @warn "No column for $name in $file: its limits stay static"
-            ratio = ones(length(TIMESTAMPS_2019))
+            ratio = ones(nrow(df))
         end
         all(0.0 .<= ratio .<= 1.0) || error("$name ratings in $file must lie in [0, 1]")
         PSY.add_time_series!(sys, iface, _ts("max_active_power_flow_limit", ratio))
@@ -82,13 +75,13 @@ function attach_interface_ratings!(sys, file, internal_names; static=String[])
 end
 
 """
-    attach_line_ratings!(sys, file)
+    attach_line_ratings!(sys, df, file; dropped=String[])
 
-Attach the hourly derating of individual Lines ("dynamic_line_ratings", a fraction of the static rating). Columns for
-the branches in `dropped` (not built because external_buses is false) are skipped.
+Attach the hourly derating of individual Lines ("dynamic_line_ratings", a fraction of the static rating) from `df`
+(`file`, read with `read_hourly_csv`). Columns for the branches in `dropped` (not built because external_buses is
+false) are skipped.
 """
-function attach_line_ratings!(sys, file; dropped=String[])
-    df = read_hourly_csv(file)
+function attach_line_ratings!(sys, df, file; dropped=String[])
     skipped = intersect(names(df), dropped)
     isempty(skipped) || println("  No dynamic ratings for $(join(skipped, ", ")): not built without external buses")
     for name in setdiff(names(df), skipped)
@@ -103,18 +96,18 @@ function attach_line_ratings!(sys, file; dropped=String[])
 end
 
 """
-    attach_tie_limits!(sys, file, static)
+    attach_tie_limits!(sys, df, file, static)
 
-Attach hourly import and export caps per Source from `file` (MW columns <Source>_import and <Source>_export),
-checked against the static caps in `static` (columns source, import_mw, export_mw: the interconnect table).
+Attach hourly import and export caps per Source from `df` (`file`, read with `read_hourly_csv`; MW columns
+<Source>_import and <Source>_export), checked against the static caps in `static` (columns source, import_mw,
+export_mw: the interconnect table).
 
 PSI multiplies both series by the Source's `active_power_limits.max`, so they are stored as fractions of it. In
 FULL_SIMULATION.jl that field is given in MW on a 100 MVA device base, so it reads as 100 x the MW cap; the static
 caps are enforced by the offer curves' breakpoints ([0, import_mw], [0, export_mw]). Dividing by the field itself
 gives the hourly caps in MW whatever value the field holds.
 """
-function attach_tie_limits!(sys, file, static)
-    df = read_hourly_csv(file)
+function attach_tie_limits!(sys, df, file, static)
     caps = Dict(r.source => r for r in eachrow(static))
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     for src in PSY.get_components(PSY.Source, sys)

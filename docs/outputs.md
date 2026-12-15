@@ -30,16 +30,19 @@ empty and has no `timing.json`, so that it never deletes a folder it didn't writ
 
 ## Files
 
-Times are 2019 timestamps whatever the simulated year (`DateTime`, one row per simulated hour), since ACORN labels every
-input series with 2019 timestamps. Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are
-A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM_Rest and IESO.
+Times are 2019 timestamps whatever the simulated year (`DateTime`, one row per simulated hour of the year), since ACORN
+labels every input series with 2019 timestamps. With `overlap_days`, the run also simulates days of the previous and
+next years (`overlap_days` in `README.md`). The hourly files cover only the year's hours (or those of the window that
+`start_step` and `max_steps` select), and `optimizer_stats.csv` only the year's steps; `timing.json` records the warm-up
+steps (below). Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are A to K; with
+`neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM_Rest and IESO.
 
 | File | Written | One row per | Columns |
 |---|---|---|---|
 | `zonal.nc` | always | | the hourly results by zone, below |
 | `unit_summary.csv` | always | unit | below |
 | `results.nc` | `results_detail: "full"` | | PowerSimulations' tables, below |
-| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `threads` and `time_limit`; results written before these fields and options were added lack them |
+| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `overlap` (below), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `threads`, `time_limit` and `overlap_days`; results written before these fields and options were added lack them |
 | `status.json` | always | | `run_status`, PowerSimulations' final status |
 | `simulation.log` | always | | PowerSimulations' log |
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
@@ -58,12 +61,21 @@ A to K; with `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM
 | `curtailment_by_unit.csv` | always | unit | `unit`, `type`, `zone`, `bus`, `pmax_mw`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
 | `curtailment_hourly.csv` | always | hour, zone and type | `DateTime`, `zone`, `type`, `available_mw`, `dispatched_mw`, `curtailed_mw` |
 | `curtailment_summary.csv` | always | zone and type | `zone`, `type`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
-| `hydro_energy_periods.csv` | `hydro_energy_periods` | large hydro unit and period | `unit`, `period`, `hours`, `energy_mwh`, `pmax_mw` |
+| `hydro_energy_periods.csv` | `hydro_energy_periods` | large hydro unit and period of the year | `unit`, `period`, `hours`, `energy_mwh`, `pmax_mw` |
 | `flexible_demand.csv` | `flexible_demand` with a fraction above 0 (the default) | flexible demand device (load bus and component) | `device`, `component`, `bus`, `zone`, `capacity_mw`, `fraction`, `max_advance_hours`, `max_delay_hours`, `deferred_mwh`, `added_mwh`, `backlog_end_mwh` |
 | `neighbors.csv` | `neighbors: "nodes"` | hour and region | `DateTime`, `region`, `load_mw`, `thermal_mw`, `wind_mw`, `solar_mw`, `hydro_mw`, `storage_discharge_mw`, `storage_charge_mw`, `shed_mw`, `net_export_to_ny_mw`, `net_export_to_neighbors_mw` (PJM_East's flow to PJM_Rest, and its negative for PJM_Rest) |
 | `neighbor_ties.csv` | `neighbors: "nodes"` | hour and border branch or link | `DateTime`, `region`, `tie`, `kind`, `ext_bus`, `ny_bus`, `rating_mw`, `flow_to_ny_mw` |
 | `ptdf.csv` | `price_duals` | branch | `branch`, then one column per bus number: the branch's PTDF |
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |
+
+In `timing.json`, `steps` is the number of the year's steps (the window's), and `objective_total` and
+`flexible_demand_shifted_mwh` cover only those steps; `execute_seconds` and `solve_seconds_total` include the warm-up
+steps. Its `overlap` holds `days` (`overlap_days`), `previous_year` and `next_year` (the neighboring years whose series
+the run used, or null when it used none), `hours_before` and `hours_after` (the hours taken from them), `warmup_steps`
+and `warmup_solve_seconds` (the warm-up steps, simulated before the year or window, and their solve time),
+`output_start` and `output_hours` (the first hour of the outputs and their number of hours). With `overlap_days`, the
+year starts with the backlog that the warm-up steps leave, so in `flexible_demand.csv`, `deferred_mwh` - `added_mwh`
+equals `backlog_end_mwh` less that starting backlog (`export_flexible_demand`).
 
 The docstrings of `export_network_flows` and `export_curtailment` (`src/post_process.jl`), `export_neighbors`
 (`src/neighbors.jl`), `write_price_inputs` (`src/network_options.jl`) and `export_flexible_demand`
