@@ -1,5 +1,5 @@
 # src/run_year.jl
-const SCRIPT_START = time()   # timing.json's stage_seconds count from here; Julia's own startup is not in them
+const SCRIPT_START = time()   # timing.json's first stage, packages, starts here; Julia's own startup is in no stage
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
@@ -17,8 +17,8 @@ include(joinpath(@__DIR__, "neighbors.jl"))
 include(joinpath(@__DIR__, "hydro_periods.jl"))
 include(joinpath(@__DIR__, "flexible_demand.jl"))
 
-# timing.json records each stage's seconds and the process's peak memory at the stage's end. Sys.maxrss() only
-# grows, so the stage at which it jumps is the one that set the peak.
+# timing.json records each stage's seconds and the process's peak memory up to the stage's end. Sys.maxrss() never
+# decreases, so the last stage that raised it set the peak.
 stage_marks = Tuple{String, Float64, Int}[("start", SCRIPT_START, 0)]
 mark_stage!(name) = push!(stage_marks, (name, time(), Int(Sys.maxrss())))
 mark_stage!("packages")
@@ -855,18 +855,19 @@ if neighbors !== nothing
 end
 mark_stage!("system")
 
-# A branch with no rating in the network data gets 99999 MW (above), which never binds, yet the flow limits of the
-# branches (two rows per branch and hour, each over every bus's injection) hold most of the model's nonzeros and
-# slow every solve. With branch_flow_limits "auto", the branches have no flow limits when none of them has a rating
-# and neither hourly ratings nor branch duals need the limits. StaticBranchUnbounded still builds the branches'
-# flows (PTDFBranchFlow), which the interfaces sum and the results store.
+# A branch with no rating in the network data gets 99999 MW (above), which never binds. Its flow limits are still two
+# rows per branch and hour, each over every bus's injection, and together they hold most of the model's nonzeros and
+# slow the solve (linear steps 3 to 5 times with HiGHS). With branch_flow_limits "auto", the branches have no flow
+# limits when none has a rating in the network data, transmission_ratings is "static" and price_duals is false.
+# StaticBranchUnbounded still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results
+# store.
 rated_branches = PSY.with_units_base(sys, UnitSystem.NATURAL_UNITS) do
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Line, sys)) +
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Transformer2W, sys))
 end
 branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || transmission_ratings == "dynamic" ||
                      price_duals ? StaticBranch : StaticBranchUnbounded
-println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating)")
+println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating in the network data)")
 
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
@@ -913,7 +914,7 @@ models = SimulationModels(
             optimizer_solve_log_print=false,
             check_numerical_bounds=false,
             # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
-            # made each LP step 5-10 times slower, and Gurobi uses start values only for MIPs
+            # made each linear step 5-10 times slower, and Gurobi uses start values only for MIPs
             warm_start=warm_start,
             system_to_file=false,
             store_variable_names=false
@@ -947,7 +948,8 @@ build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
 mark_stage!("build")
 println("Executing simulation...")
-# A 128 MiB store cache instead of PowerSimulations' 1024: the cache only holds results waiting to be written
+# A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
+# results until they are written and keeps recent variables and duals for reading.
 execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128)
 println("  Executed in $(round(execute_seconds; digits=1)) s")
 mark_stage!("execute")
