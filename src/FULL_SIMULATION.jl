@@ -11,6 +11,7 @@ const IS  = InfrastructureSystems
 ENV["SIENNA_RANDOM_SEED"] = "12345"
 
 include(joinpath(@__DIR__, "parsing_utils.jl"))
+include(joinpath(@__DIR__, "year_overlap.jl"))
 include(joinpath(@__DIR__, "network_options.jl"))
 include(joinpath(@__DIR__, "post_process.jl"))
 include(joinpath(@__DIR__, "neighbors.jl"))
@@ -117,6 +118,8 @@ results_detail       = get(config, "results_detail", "zonal")
 # NYSERDA's 2040 values (FLEX_DEFAULTS in src/flexible_demand.jl) apply without the key and to any component or field
 # it leaves out
 flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
+# Days of the previous and the next year's series around the year (src/year_overlap.jl); 0 simulates the year alone
+overlap_days         = get(config, "overlap_days", 0)
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
@@ -184,6 +187,23 @@ run_name = ENV["RUN_NAME"]
 horizon    = config["horizon"]
 interval   = config["interval"]
 
+# The model's hours: the year's, with overlap_days of the neighboring years' series before and after them where the
+# series folder has those years (src/year_overlap.jl)
+year_series, overlap_info = plan_overlap(ENV["TIMESERIES_DIR"], sim_year, overlap_days)
+(24 * overlap_days) % interval == 0 ||
+    error("overlap_days ($(overlap_days)) must be a whole number of steps of interval ($(interval) h)")
+# The year's last step starts in its last `interval` hours and needs `horizon` hours of series, some of them after
+# 31 December
+hours_after_needed = (cld(YEAR_HOURS, interval) - 1) * interval + horizon - YEAR_HOURS
+overlap_days == 0 || 24 * overlap_days >= hours_after_needed ||
+    error("overlap_days ($(overlap_days)) must give the year's last step its horizon: at least " *
+          "$(cld(hours_after_needed, 24)) days with horizon $(horizon) h and interval $(interval) h")
+set_model_hours!(year_series)
+n_hours = length(model_hours())
+overlap_days > 0 && println("Overlap: $(year_series.before) hours of $(sim_year - 1) before the year, " *
+                            "$(year_series.after) hours of $(sim_year + 1) after it; the model's hours are " *
+                            "$(first(model_hours())) to $(last(model_hours()))")
+
 
 grid_dir = joinpath(ENV["RUN_DIR"], "config", "grid")
 df_bus      = CSV.read(joinpath(grid_dir, "bus_config.csv"), DataFrame)
@@ -213,6 +233,11 @@ fuel_ts_start = DateTime("2019-01-01T00:00:00")
 fuel_ts_range = fuel_ts_start:Hour(1):(fuel_ts_start + Hour(8759))
 hourly_fuelcost = hourly_fuelcost[1:length(fuel_ts_range), :]
 hourly_fuelcost.TimeStamp = collect(fuel_ts_range)
+# With an overlap, the fuel prices continue on both sides: December's before 1 January, January's after 31 December
+if year_series.before > 0 || year_series.after > 0
+    hourly_fuelcost = wrap_rows(hourly_fuelcost, year_series.before, year_series.after)
+    hourly_fuelcost.TimeStamp = collect(model_hours())
+end
 
 pm_mapping = Dict(
     "Combustion Turbine" => PrimeMovers.CT,
@@ -448,16 +473,14 @@ end
 
 # --- Large hydro: build + attach TS ---
 println("Building large hydro generators...")
-hydro_ts_file = joinpath(ENV["TIMESERIES_DIR"], "hydro_$(sim_year).csv")
-hydro_ts = CSV.read(hydro_ts_file, DataFrame)
+hydro_ts = read_series(year_series, "hydro")
 df_hydro_large = filter(row -> !row.is_small, df_hydro)
 
 # With hydro_energy_periods, a unit with a column in hydro_periods_<YEAR>.csv has an energy per period (its series
 # times Pmax, summed over the period) and runs up to Pmax in any hour; Pmax is raised, if needed, to the unit's largest
 # period mean, so that every period's energy can be produced. It is a HydroTurbine fed by a HydroReservoir
 # (src/hydro_periods.jl) whose inflow is set after the load is built.
-hydro_periods = hydro_energy_periods ?
-    read_hydro_periods(joinpath(ENV["TIMESERIES_DIR"], "hydro_periods_$(sim_year).csv"), string.(df_hydro_large.Name)) :
+hydro_periods = hydro_energy_periods ? read_hydro_periods(year_series, string.(df_hydro_large.Name)) :
     Dict{String, Vector{Int}}()
 hydro_cap = Dict{String, Float64}()
 hydro_energy = Dict{String, Dict{Int, Tuple{Vector{Int}, Float64}}}()
@@ -466,11 +489,20 @@ for hy in eachrow(df_hydro_large)
     hydro_cap[name] = Float64(hy.Pmax)
     haskey(hydro_periods, name) || continue
     hydro_energy[name] = period_energy(Float64.(hydro_ts[!, Symbol(name)]), hydro_cap[name], hydro_periods[name])
-    peak = maximum(en / length(h) for (h, en) in values(hydro_energy[name]))
+    # The year's own periods set Pmax, so that an overlap leaves the year's units as they are; in an overlap period
+    # whose mean is higher, the unit can produce at most Pmax in every hour
+    peak = maximum(en / length(h) for (p, (h, en)) in hydro_energy[name] if is_year_period(p))
     if peak > hydro_cap[name]
         println("  $(name): Pmax raised from $(hydro_cap[name]) MW to its largest period mean, " *
                 "$(round(peak; digits=1)) MW")
         hydro_cap[name] = peak
+    end
+    for (p, (h, en)) in hydro_energy[name]
+        if !is_year_period(p) && en > hydro_cap[name] * length(h)
+            println("  $(name): overlap period $(p) cut from $(round(en; digits=0)) MWh to Pmax in its " *
+                    "$(length(h)) hours")
+            hydro_energy[name][p] = (h, hydro_cap[name] * length(h))
+        end
     end
 end
 
@@ -522,7 +554,7 @@ for hg in eachrow(df_hydrogen)
     bus = first(get_components(x -> PSY.get_number(x) == hg.bus_id, Bus, sys))
     # Ramp: 0.64%/min × 60 min/h = 38.4% of Pmax per hour
     ramp_rate = hg.pmax * 0.1
-    hydrogen_fuel_cost_ts = fill(hg.hydrogen_fuel_price, 8760)
+    hydrogen_fuel_cost_ts = fill(hg.hydrogen_fuel_price, n_hours)
     _add_thermal(sys, bus,
         name=hg.name,
         fuel=ThermalFuels.OTHER,
@@ -587,8 +619,7 @@ println("  Storage:        $(length(collect(get_components(EnergyReservoirStorag
 # value of its output (objective_function_multiplier -1), so a positive cost would make wasting energy pay: storage
 # that charged and discharged at once would let the units produce, and earn, more.
 renewable_cost = RenewableGenerationCost(; variable=CostCurve(; value_curve=LinearCurve(0.0)))
-wind_ts_file = joinpath(ENV["TIMESERIES_DIR"], "wind_$(sim_year).csv")
-wind_ts = CSV.read(wind_ts_file, DataFrame)
+wind_ts = read_series(year_series, "wind")
 for gen in eachrow(df_wind)
     bus = first(get_components(x -> PSY.get_number(x) == gen.bus_id, Bus, sys))
     re_ts = Float64.(wind_ts[!, Symbol(gen.Name)])
@@ -598,8 +629,7 @@ println("  Added $(nrow(df_wind)) wind generators")
 
 
 # --- Solar UPV ---
-upv_ts_file = joinpath(ENV["TIMESERIES_DIR"], "solar_$(sim_year).csv")
-upv_ts = CSV.read(upv_ts_file, DataFrame)
+upv_ts = read_series(year_series, "solar")
 for gen in eachrow(df_solar_upv)
     bus = first(get_components(x -> PSY.get_number(x) == gen.bus_id, Bus, sys))
     re_ts = Float64.(upv_ts[!, Symbol(gen.Name)])
@@ -631,16 +661,16 @@ bus_zone = Dict{Int, String}()
 flex_component_load = Dict{Tuple{String, Int}, Vector{Float64}}()
 for (key, name) in components
     cfg = CSV.read(joinpath(ENV["RUN_DIR"], "config", "load", "load_$(name)_config.csv"), DataFrame)
-    ts  = CSV.read(joinpath(ENV["TIMESERIES_DIR"], "load_$(name)_$(sim_year).csv"), DataFrame)
+    ts  = read_series(year_series, "load_$(name)")
     "load_MW" in names(cfg) && DataFrames.rename!(cfg, :load_MW => :bus_load_MW)
     s = scaling[key]
     for r in eachrow(cfg)
         b = Int(r.bus_id)
         bus_zone[b] = r.zone
         contrib = s * r.participation_factor .* Float64.(ts[!, Symbol(r.zone)])
-        bus_load[b] = get(bus_load, b, zeros(8760)) .+ contrib
+        bus_load[b] = get(bus_load, b, zeros(n_hours)) .+ contrib
         if key in FLEX_COMPONENTS
-            flex_component_load[(key, b)] = get(flex_component_load, (key, b), zeros(8760)) .+ contrib
+            flex_component_load[(key, b)] = get(flex_component_load, (key, b), zeros(n_hours)) .+ contrib
         end
     end
 end
@@ -649,24 +679,24 @@ end
 zone_totals = Dict{String, Vector{Float64}}()
 for (b, ts) in bus_load
     z = bus_zone[b]
-    zone_totals[z] = get(zone_totals, z, zeros(8760)) .+ ts
+    zone_totals[z] = get(zone_totals, z, zeros(n_hours)) .+ ts
 end
 
 # 3. Zone-level DPV + small hydro offsets (normalized ts × Pmax, summed by zone); the distributed solar and small hydro
 # are also kept apart, for zonal.nc
-dpv_ts = CSV.read(joinpath(ENV["TIMESERIES_DIR"], "solar_$(sim_year).csv"), DataFrame)
+dpv_ts = read_series(year_series, "solar")
 offset_z = Dict{String, Vector{Float64}}()
 dpv_z = Dict{String, Vector{Float64}}()
 small_hydro_z = Dict{String, Vector{Float64}}()
 for d in eachrow(df_solar_dpv)
     output = d.Pmax .* Float64.(dpv_ts[!, Symbol(d.Name)])
-    offset_z[d.zone] = get(offset_z, d.zone, zeros(8760)) .+ output
-    dpv_z[d.zone] = get(dpv_z, d.zone, zeros(8760)) .+ output
+    offset_z[d.zone] = get(offset_z, d.zone, zeros(n_hours)) .+ output
+    dpv_z[d.zone] = get(dpv_z, d.zone, zeros(n_hours)) .+ output
 end
 for hy in eachrow(filter(row -> row.is_small, df_hydro))
     output = hy.Pmax .* Float64.(hydro_ts[!, Symbol(hy.Name)])
-    offset_z[hy.zone] = get(offset_z, hy.zone, zeros(8760)) .+ output
-    small_hydro_z[hy.zone] = get(small_hydro_z, hy.zone, zeros(8760)) .+ output
+    offset_z[hy.zone] = get(offset_z, hy.zone, zeros(n_hours)) .+ output
+    small_hydro_z[hy.zone] = get(small_hydro_z, hy.zone, zeros(n_hours)) .+ output
 end
 
 # 4. Subtract offsets from each bus, weighted by its share of gross zone load
@@ -717,7 +747,7 @@ if hydro_energy_periods
         net .-= gen.Pmax .* Float64.(upv_ts[!, Symbol(gen.Name)])
     end
     for name in sort(collect(keys(hydro_energy)); by=n -> -hydro_cap[n])
-        share = zeros(8760)
+        share = zeros(n_hours)
         for (p, (h, en)) in sort(collect(hydro_energy[name]))
             share[h] .= peak_shave(net[h], en, hydro_cap[name])
             push!(hydro_period_table, (name, p, length(h), en, hydro_cap[name]))
@@ -727,9 +757,9 @@ if hydro_energy_periods
         reservoir = get_component(PSY.HydroReservoir, sys, name)
         emax = PSY.get_storage_level_limits(reservoir).max
         PSY.add_time_series!(sys, reservoir, PSY.SingleTimeSeries("inflow",
-            TimeArray(TIMESTAMPS_2019, period_inflow(share, hydro_periods[name], interval) ./ emax)))
+            TimeArray(model_hours(), period_inflow(share, hydro_periods[name], interval) ./ emax)))
         PSY.add_time_series!(sys, reservoir, PSY.SingleTimeSeries("level_limit",
-            TimeArray(TIMESTAMPS_2019, level_limit(hydro_periods[name]))))
+            TimeArray(model_hours(), level_limit(hydro_periods[name]))))
     end
     println("  Large hydro on energy periods: $(join(sort(collect(keys(hydro_energy))), ", ")) " *
             "($(nrow(hydro_period_table)) periods)")
@@ -739,8 +769,8 @@ end
 neighbors = nothing
 if neighbor_nodes
     println("Building the neighbors' load and generators...")
-    neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), ENV["TIMESERIES_DIR"], sim_year,
-                                 hourly_fuelcost, df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
+    neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), year_series, hourly_fuelcost,
+                                 df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
                                  renewable_cost=renewable_cost, storage_cost=storage_cost)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
@@ -761,14 +791,15 @@ let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
 end
 # Each zone's load before and after distributed solar and small hydro are subtracted (the neighbors' load has nothing
 # subtracted)
-load_stages = Dict(z => (gross=zone_totals[z], dpv=get(dpv_z, z, zeros(8760)),
-                         small_hydro=get(small_hydro_z, z, zeros(8760)),
-                         dropped=haskey(behind_meter, z) ? behind_meter[z].dropped : zeros(8760))
+load_stages = Dict(z => (gross=zone_totals[z], dpv=get(dpv_z, z, zeros(n_hours)),
+                         small_hydro=get(small_hydro_z, z, zeros(n_hours)),
+                         dropped=haskey(behind_meter, z) ? behind_meter[z].dropped : zeros(n_hours))
                    for z in keys(zone_totals))
 if neighbors !== nothing
     for (b, series) in neighbors.bus_load
         r = string(neighbors.bus_zone[b])
-        stages = get(load_stages, r, (gross=zeros(8760), dpv=zeros(8760), small_hydro=zeros(8760), dropped=zeros(8760)))
+        stages = get(load_stages, r,
+                     (gross=zeros(n_hours), dpv=zeros(n_hours), small_hydro=zeros(n_hours), dropped=zeros(n_hours)))
         load_stages[r] = merge(stages, (gross=stages.gross .+ series,))
     end
 end
@@ -795,22 +826,22 @@ tie_caps = nothing
 interface_bounds = Dict()
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
-    f_if = joinpath(ENV["TIMESERIES_DIR"], "interface_ratings_$(sim_year).csv")
-    attach_interface_ratings!(sys, f_if, built_interfaces; static=neighbor_interfaces)
-    interface_ratio = read_hourly_csv(f_if)
-    f_line = joinpath(ENV["TIMESERIES_DIR"], "line_ratings_$(sim_year).csv")
+    f_if = series_path(year_series, "interface_ratings")
+    interface_ratio = read_hourly_csv(year_series, "interface_ratings")
+    attach_interface_ratings!(sys, interface_ratio, f_if, built_interfaces; static=neighbor_interfaces)
+    f_line = series_path(year_series, "line_ratings")
     if isfile(f_line)
-        attach_line_ratings!(sys, f_line; dropped=dropped_branches)
-        line_ratio = read_hourly_csv(f_line)
+        line_ratio = read_hourly_csv(year_series, "line_ratings")
+        attach_line_ratings!(sys, line_ratio, f_line; dropped=dropped_branches)
     else
         @warn "No $(f_line): line ratings stay static"
     end
 end
 if tie_limits_mode == "hourly"
     println("Attaching hourly tie limits...")
-    f_tie = joinpath(ENV["TIMESERIES_DIR"], "tie_limits_$(sim_year).csv")
-    attach_tie_limits!(sys, f_tie, source_static)
-    tie_caps = read_hourly_csv(f_tie)
+    f_tie = series_path(year_series, "tie_limits")
+    tie_caps = read_hourly_csv(year_series, "tie_limits")
+    attach_tie_limits!(sys, tie_caps, f_tie, source_static)
     # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links
     neighbor_nodes && (interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty))
 end
@@ -962,15 +993,27 @@ models = SimulationModels(
 
 sequence = SimulationSequence(models=models, ini_cond_chronology=InterProblemChronology())
 
-total_steps = floor(Int, (8760 - horizon) / interval) + 1
+# The year's steps start on 1 January at 00:00 and every `interval` hours after it, as long as each step's horizon ends
+# within the model's hours. Without the next year's series that leaves 31 December as look-ahead only (364 steps with
+# horizon 48 and interval 24); with them (overlap_days), the last step holds 31 December's last hour.
+total_steps = min(cld(YEAR_HOURS, interval), fld(YEAR_HOURS + year_series.after - horizon, interval) + 1)
 1 <= start_step <= total_steps || error("start_step must lie in 1:$(total_steps)")
 steps = total_steps - start_step + 1
 max_steps === nothing || (steps = min(steps, Int(max_steps)))
-initial_time = first(TIMESTAMPS_2019) + Hour((start_step - 1) * interval)
+window_start = first(TIMESTAMPS_2019) + Hour((start_step - 1) * interval)
+# With overlap_days, the simulation starts that many days before the first step of the window (before 1 January, on the
+# previous year's series, for a window from step 1), or as early as the model's hours allow. The outputs drop these
+# warm-up steps and keep the window's hours in the year.
+warmup_steps = min(24 * overlap_days, year_series.before + (start_step - 1) * interval) ÷ interval
+initial_time = window_start - Hour(warmup_steps * interval)
+output_hours = min(steps * interval, YEAR_HOURS - (start_step - 1) * interval)
+overlap_days > 0 && (RESULTS_WINDOW[] = (start_time=window_start, len=output_hours))
+merge!(overlap_info, Dict("warmup_steps" => warmup_steps, "output_start" => string(window_start),
+                          "output_hours" => output_hours))
 
 sim = Simulation(
     name="sim",
-    steps=steps,
+    steps=warmup_steps + steps,
     models=models,
     sequence=sequence,
     simulation_folder=staging_dir,
@@ -980,7 +1023,8 @@ sim = Simulation(
 ###############################################################################
 # Build and execute
 ###############################################################################
-println("Building simulation for year $(sim_year) ($(steps) steps from $(initial_time), $(horizon)h horizon)...")
+println("Building simulation for year $(sim_year) ($(steps) steps from $(window_start), $(horizon)h horizon" *
+        (warmup_steps > 0 ? ", after $(warmup_steps) warm-up steps from $(initial_time))..." : ")..."))
 build_status = nothing
 build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
@@ -1005,12 +1049,15 @@ mkpath(results_path)
 
 file_attrib = ["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year]
 if results_detail == "full"
-    variables = PSI.read_realized_variables(results_uc)
+    variables = PSI.read_realized_variables(results_uc; RESULTS_WINDOW[]...)
     export_results_nc(results_uc, variables, "UC", results_path; attrib=file_attrib)
     println("PowerSimulations' tables written to $(joinpath(results_path, "results.nc"))")
 end
 
-optimizer_stats = PSI.read_optimizer_stats(results_uc)
+# One row per step solved; optimizer_stats.csv keeps the window's steps, without the warm-up
+all_stats = PSI.read_optimizer_stats(results_uc)
+optimizer_stats = all_stats[(warmup_steps + 1):end, :]
+overlap_info["warmup_solve_seconds"] = sum(all_stats.solve_time[1:warmup_steps]; init=0.0)
 CSV.write(joinpath(results_path, "optimizer_stats.csv"), optimizer_stats)
 total_objective = sum(optimizer_stats.objective_value)
 println("Total simulation objective value: $(round(total_objective; digits=2))")
@@ -1030,7 +1077,8 @@ end
 export_curtailment(results_uc, results_path; renewable_units=renewable_units, behind_meter=behind_meter,
                    hydro_available=hydro_available, base_power=base_power)
 shed_units === nothing || CSV.write(joinpath(results_path, "shed_units.csv"), shed_units)
-hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.csv"), hydro_period_table)
+hydro_energy_periods && CSV.write(joinpath(results_path, "hydro_energy_periods.csv"),
+                                  filter(r -> is_year_period(r.period), hydro_period_table))
 flex_shifted = nrow(flex_devices) > 0 ? export_flexible_demand(results_uc, results_path, flex_devices) :
                Dict(c => 0.0 for c in FLEX_COMPONENTS)
 price_duals && write_price_inputs(ptdf, sys, results_path)
@@ -1048,7 +1096,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "year" => sim_year, "steps" => steps, "start_step" => start_step, "horizon_h" => horizon,
         "interval_h" => interval, "solver" => solver_name, "mip_gap" => mip_gap,
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
-        "solve_seconds_total" => sum(optimizer_stats.solve_time),
+        "solve_seconds_total" => sum(all_stats.solve_time),
         "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
         "stage_seconds" => Dict(stage_marks[i][1] => round(stage_marks[i][2] - stage_marks[i - 1][2]; digits=2)
                                 for i in 2:length(stage_marks)),
@@ -1057,6 +1105,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "solver_package_version" => string(pkgversion(solver_name == "gurobi" ? Gurobi : HiGHS)),
         "objective_total" => total_objective,
         "flexible_demand_shifted_mwh" => flex_shifted,
+        "overlap" => overlap_info,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
@@ -1070,7 +1119,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
                           "branch_formulation" => string(nameof(branch_formulation)),
                           "threads" => solver_threads, "time_limit" => time_limit,
-                          "results_detail" => results_detail,
+                          "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end

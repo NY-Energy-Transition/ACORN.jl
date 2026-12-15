@@ -9,20 +9,30 @@
 # itself: `ACORNProblem` builds the usual template and then `add_period_ends!`.
 
 """
-    read_hydro_periods(path, units)
+    read_hydro_periods(s::SeriesYears, units)
 
-The period of every hour for each unit in `units` that has a column in `path` (hydro_periods_<YEAR>.csv: a datetime
-column, then one column of integer period numbers per unit, 8,760 rows). Returns a Dict from unit name to the 8,760
-period numbers.
+The period of every model hour for each unit in `units` that has a column in hydro_periods_<year>.csv (a datetime
+column, then one column of integer period numbers per unit, 8,760 rows). The year's periods keep their numbers, which
+must lie in 1 to 999; in the overlap, the previous year's period p becomes p - 1000 and the next year's p + 1000.
+Returns a Dict from unit name to the period numbers.
 """
-function read_hydro_periods(path, units)
+function read_hydro_periods(s::SeriesYears, units)
+    path = series_path(s, "hydro_periods")
     isfile(path) || error("hydro_energy_periods is true, but $path does not exist")
-    df = CSV.read(path, DataFrame)
-    nrow(df) == 8760 || error("$path: $(nrow(df)) rows, not 8760")
+    df = read_series(s, "hydro_periods")
     cols = [c for c in names(df) if c != "datetime"]
     unknown = setdiff(cols, units)
     isempty(unknown) || error("$path: columns $(unknown) are not large hydro units of hydro_config.csv")
-    return Dict(c => Int.(df[!, c]) for c in cols)
+    periods = Dict(c => Int.(df[!, c]) for c in cols)
+    (s.before == 0 && s.after == 0) && return periods
+    year_rows = s.before .+ (1:YEAR_HOURS)
+    for (c, p) in periods
+        all(is_year_period, p) || error("$(path) and its neighboring years: with overlap_days, the periods of " *
+                                        "$(c) must lie in 1 to $(HYDRO_PERIOD_OFFSET - 1)")
+        p[1:s.before] .-= HYDRO_PERIOD_OFFSET
+        p[(last(year_rows) + 1):end] .+= HYDRO_PERIOD_OFFSET
+    end
+    return periods
 end
 
 """

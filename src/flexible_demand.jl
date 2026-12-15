@@ -85,7 +85,7 @@ end
 
 Add a ShiftablePowerLoad `flex_<component>_<bus>` for each component whose fraction in `settings` is positive, at each
 load bus where the component's load and the bus's load each exceed 0 in at least one hour. `component_load[(component,
-bus)]` is the component's part of the bus's load (8,760 hours, MW) and `bus_load[bus]` the bus's load after
+bus)]` is the component's part of the bus's load (MW, over the model's hours) and `bus_load[bus]` the bus's load after
 distributed PV and small hydro are subtracted, before the clamp at 0. A device has two series: "max_active_power", its
 flexible profile f_t as a fraction of its largest value F (the device's max_active_power), and "bus_load", the bus's
 clamped load as a fraction of its largest value (kept in the device's ext as "bus_load_max_mw"). Returns one row per
@@ -113,9 +113,9 @@ function add_flexible_demand!(sys, settings, component_load, bus_load, bus_zone,
                                   "max_delay_hours" => s.max_delay_hours, "bus_load_max_mw" => load_max))
         PSY.add_component!(sys, device)
         PSY.add_time_series!(sys, device, PSY.SingleTimeSeries("max_active_power",
-            TimeArray(TIMESTAMPS_2019, f ./ cap); scaling_factor_multiplier=PSY.get_max_active_power))
+            TimeArray(model_hours(), f ./ cap); scaling_factor_multiplier=PSY.get_max_active_power))
         PSY.add_time_series!(sys, device, PSY.SingleTimeSeries("bus_load",
-            TimeArray(TIMESTAMPS_2019, load ./ load_max)))
+            TimeArray(model_hours(), load ./ load_max)))
         push!(rows, (name, c, b, string(bus_zone[b]), cap, s.fraction, s.max_advance_hours, s.max_delay_hours))
     end
     return rows
@@ -314,12 +314,14 @@ end
     export_flexible_demand(res, path, devices)
 
 Write `flexible_demand.csv`, one row per device: `device`, `component` (`ev` or `res`), `bus` (number), `zone`,
-`capacity_mw` (F, the device's largest flexible load of the year), `fraction`, `max_advance_hours`, `max_delay_hours`,
-and, over the simulated hours, `deferred_mwh`, the energy the device took out of its hours (the sum of d_t);
-`added_mwh`, the energy it added (the sum of r_t); and `backlog_end_mwh`, its backlog after the last simulated hour,
-which is usually not 0, since the last step's interval ends before its horizon. Since the first step starts with no
-backlog, `deferred_mwh` - `added_mwh` = `backlog_end_mwh`. Returns `deferred_mwh` summed by component: the energy that
-flexible demand moved out of its hour, earlier or later.
+`capacity_mw` (F, the device's largest flexible load over the run), `fraction`, `max_advance_hours`,
+`max_delay_hours`, and, over the output hours (the year's, or the window's), `deferred_mwh`, the energy the device took
+out of its hours (the sum of d_t); `added_mwh`, the energy it added (the sum of r_t); and `backlog_end_mwh`, its
+backlog after the last output hour, which is usually not 0, since the last step's interval ends before its horizon.
+Without overlap_days, the first step starts with no backlog, so `deferred_mwh` - `added_mwh` = `backlog_end_mwh`. With
+it, the year (or window) starts with the backlog B0 that the warm-up steps leave, so `deferred_mwh` - `added_mwh` =
+`backlog_end_mwh` - B0. Returns `deferred_mwh` summed by component: the energy that flexible demand moved out of its
+hour, earlier or later.
 """
 function export_flexible_demand(res, path, devices)
     out = copy(devices)

@@ -363,7 +363,7 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   At each load bus, the flexible load of a component in each hour is `fraction` times the component's part of the bus's
   load (before distributed PV and small hydro are subtracted). The model can defer it by up to `max_delay_hours` hours
   or serve it up to `max_advance_hours` hours early, with no loss of energy. The load a component adds at a bus in any
-  hour is at most its largest flexible load there over the year, and the components at a bus together take out at most
+  hour is at most its largest flexible load there over the run, and the components at a bus together take out at most
   the bus's load net of distributed PV and small hydro, so that no bus's load goes below 0. A `fraction` of 0 turns a
   component off; the windows are whole numbers of hours shorter than `horizon`. Without the `flexible_demand` key, and
   for any component or field it leaves out, the model uses the values above: NYSERDA's for 2040 in its Current Policy
@@ -382,6 +382,30 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
   and `threads` (default: the solver's own).
 - `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
+- `overlap_days`: n, a whole number of days from 0 to 31 (default 0); 24n must be a multiple of `interval` and at least
+  `horizon` - `interval` (otherwise the run stops and says how many days it needs). With n above 0, a year run on its
+  own, as when the years of a climate experiment run in parallel, starts n days before 1 January, on the last n days of
+  the previous year's series, and its last steps look ahead into the next year's series, both from the run's series
+  folder (`<name>_<YEAR - 1>.csv` and `<name>_<YEAR + 1>.csv`). The year then starts from the state that these warm-up
+  steps leave (storage levels, flexible demand's backlog and the other states that PowerSimulations carries from one
+  step to the next) instead of the initial values, and 31 December gets a step of its own: with horizon 48 and interval
+  24 the year has 365 steps, where without the option it has 364 and the outputs end at 30 December 23:00, since 31
+  December falls only in the last step's horizon. No step starts after 31 December, since such a step cannot change the
+  year's results; the next year's hours serve only as the horizon of the year's last steps. Every output covers the
+  year's hours only, and `timing.json` records the overlap (`docs/outputs.md`).
+
+  If the folder has none of a neighboring year's seven core series (`hydro`, `wind`, `solar` and the four `load_`
+  series), as for the first or last year of a climate experiment, there is no overlap on that side: the run prints a
+  note and `timing.json` records null for that year. The run stops if the folder has some but not all of them, or has
+  all of them but lacks that year's file of another series the run reads (such as `tie_limits` or `hydro_periods`). With
+  `start_step` above 1, the simulation starts n days before the window, taking any of those days that fall before 1
+  January from the previous year's series (or starting on 1 January if the folder has none). The fuel prices, which one
+  file gives for every weather year, wrap around: the days before 1 January take the file's December prices and the days
+  after 31 December its January prices. With `hydro_energy_periods`, each neighboring year's periods are numbered apart
+  from the year's, so the previous year's last quarter-month does not merge with the year's own, and the reservoirs
+  still start the year empty. Only the year's periods can raise a unit's Pmax, and an overlap period whose mean is above
+  Pmax has its energy cut to Pmax in each of its hours. Each flexible demand device's capacity and each `Shed_` unit's
+  size are the largest values over the overlap's hours and the year's.
 - `warm_start`: `true` gives the solver the previous step's solution as a starting point. With HiGHS, that start
   discards the basis HiGHS would otherwise reuse from the previous solve, which made each linear step 5 to 10 times
   slower. Gurobi uses the start values (its `Start` attribute) only in mixed-integer problems; with them it was not
@@ -433,7 +457,8 @@ from the weather, not the capacity.
 > [!WARNING]
 > The model labels every file in `time_series` with 2019 timestamps, whatever year it holds. For example, a run for
 > the year 2000 reads the `_2000.csv` files and labels their hours with 2019 timestamps, so for the model it is always
-> 2019.
+> 2019. With `overlap_days`, the hours taken from the neighboring years are labeled with the hours just before and
+> after 2019 (late December 2018 and early January 2020), and no output holds them.
 
 The load model in `ny-load-model/` also writes the load configs (`config/load/`). Its baseline series are at the load
 level of its last training year (2019 with the commands in its README), so `load_scaling` 1.0 for `base` keeps that

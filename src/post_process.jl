@@ -12,10 +12,10 @@ written as `<key>_<stage>.csv` instead. `attrib` sets the file's attributes. Ret
 function export_results_nc(results, variables, stage, path; attrib=Pair{String,Any}[])
     tables = Tuple{String,String,DataFrame}[]
     for (kind, cont) in (("variable", variables),
-                         ("aux_variable", PSI.read_realized_aux_variables(results)),
-                         ("parameter", PSI.read_realized_parameters(results)),
-                         ("dual", PSI.read_realized_duals(results)),
-                         ("expression", PSI.read_realized_expressions(results)))
+                         ("aux_variable", PSI.read_realized_aux_variables(results; RESULTS_WINDOW[]...)),
+                         ("parameter", PSI.read_realized_parameters(results; RESULTS_WINDOW[]...)),
+                         ("dual", PSI.read_realized_duals(results; RESULTS_WINDOW[]...)),
+                         ("expression", PSI.read_realized_expressions(results; RESULTS_WINDOW[]...)))
         append!(tables, [(kind, string(key), df) for (key, df) in cont])
     end
     sort!(tables; by=t -> t[2])
@@ -84,20 +84,24 @@ const CO2_KG_PER_MMBTU = Dict(
 # producing `mw` MW; it burns the no-load fuel in every hour with output above 1e-6 MW
 _fuel_mmbtu(heat_rate, no_load, mw) = heat_rate * mw + no_load * (mw > 1e-6)
 
+# The hours the outputs cover, as the `start_time` and `len` keywords of PowerSimulations' readers of realized results:
+# none (every realized hour) without overlap_days; with it, the year's hours or the window's (FULL_SIMULATION.jl)
+const RESULTS_WINDOW = Ref{NamedTuple}(NamedTuple())
+
 # One realized result (a variable, expression, auxiliary variable, parameter or dual) in long form (DateTime, name,
 # value), or nothing if the model did not produce it. A result indexed by time only (an interface slack) takes the
 # last part of its key, the interface's name.
 function _read_long(res, key)
     if key in PSI.list_variable_names(res)
-        df = PSI.read_realized_variable(res, key)
+        df = PSI.read_realized_variable(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_expression_names(res)
-        df = PSI.read_realized_expression(res, key)
+        df = PSI.read_realized_expression(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_aux_variable_names(res)
-        df = PSI.read_realized_aux_variable(res, key)
+        df = PSI.read_realized_aux_variable(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_parameter_names(res)
-        df = PSI.read_realized_parameter(res, key)
+        df = PSI.read_realized_parameter(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_dual_names(res)
-        df = PSI.read_realized_dual(res, key)
+        df = PSI.read_realized_dual(res, key; RESULTS_WINDOW[]...)
     else
         return nothing
     end
@@ -108,7 +112,9 @@ function _read_long(res, key)
     return df[!, [:DateTime, :name, :value]]
 end
 
-_hour_index(t) = Dates.value(Hour(t - first(TIMESTAMPS_2019))) + 1
+# The row of hour `t` in the model's series (MODEL_HOURS): the inputs that the outputs read hour by hour, such as the
+# rating ratios and the available hydro energy, run over the model's hours, overlap included
+_hour_index(t) = Dates.value(Hour(t - first(model_hours()))) + 1
 
 # Longest run of consecutive true values.
 function _longest_run(x)
@@ -389,10 +395,10 @@ Wind, utility-scale solar (RenewableDispatch) and large hydro (HydroDispatch, ru
 hourly capacity factor times Pmax (PSI's ActivePowerTimeSeriesParameter); their curtailment is that minus their
 dispatch. Distributed solar and small hydro are not dispatched: FULL_SIMULATION.jl subtracts them from the bus loads
 before the optimization. In hours when they exceed a zone's gross load, every bus load in the zone is clamped at 0
-and the excess is lost. `behind_meter` maps each zone to two 8760-hour MW vectors, `available` (the zone's distributed
+and the excess is lost. `behind_meter` maps each zone to two hourly MW vectors, `available` (the zone's distributed
 solar and small hydro) and `dropped` (the part lost to the clamp); the rows built from it have type "behind_meter",
 with dispatched = available - dropped. A large hydro unit on energy periods (a HydroTurbine; `hydro_available` maps
-its name to its 8760-hour MW share of its periods' energy) has that share as its available energy, and its curtailment
+its name to its hourly MW share of its periods' energy) has that share as its available energy, and its curtailment
 is what its reservoir spills (`base_power` converts the spill from per unit), at the end of each period. Its reservoir
 moves energy between hours, so hour by hour available - dispatched differs from the curtailment by the change in the
 reservoir's level; over a period they agree.
