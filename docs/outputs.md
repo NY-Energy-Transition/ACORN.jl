@@ -148,8 +148,10 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   at the zone's buses are added.
 - `source_import_mw` and `source_export_mw` (time, zone; MW): imports from and exports to the Sources at the zone's
   buses, as in `ties.csv`.
-- `co2_t` (time, zone; t): CO2 emitted by the units whose fuel is counted; for New York's zones, as in
-  `co2_hourly_by_zone.csv`, which leaves out the neighbor regions.
+- `co2_t` (time, zone; t): CO2 emitted by the units whose fuel is counted (below); for New York's zones, as in
+  `co2_hourly_by_zone.csv`, which leaves out the neighbor regions. The neighbor regions' CO2 is available only with
+  `neighbors: "nodes"`, from their gas, coal and oil units. With `"sources"` there is none: the imports carry no CO2.
+  Biomass is not counted: New York's is not in the model, and the neighbors' burns no fuel in it.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
   output above 0.000001 MW.
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
@@ -237,7 +239,9 @@ demand devices), with its totals over the simulated hours:
 
 Fuel is counted for New York's thermal and hydrogen units, as in `co2_by_unit.csv`, and for the neighbors' thermal
 units with a `fuel_price_column` and a fuel that `CO2_KG_PER_MMBTU` (`src/post_process.jl`) lists; the run warns about
-the others. The neighbors' units with a constant marginal cost (`COST_1`) burn no fuel in the model.
+the others. genx-tools gives the neighbors' gas and coal units a fuel price column. The neighbors' units with a
+constant marginal cost (`COST_1`: nuclear, biomass and hydrogen, as genx-tools writes them) burn no fuel in the model,
+so `zonal.nc` counts no fuel or CO2 for them.
 
 ## results.nc
 

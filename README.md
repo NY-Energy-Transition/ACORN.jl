@@ -36,7 +36,8 @@ a sequence of optimization problems that minimize operating cost, each looking `
 - Outputs: hourly results by zone (generation by type, storage, load, flexible demand, imports, exports and flows
   between zones, unserved energy, CO2, fuel, costs, reserves and, as an option, prices) in `zonal.nc`; flows on
   branches, interfaces and ties, unserved energy, curtailment and CO2 emissions in CSV files; and, as an option,
-  PowerSimulations' own tables.
+  PowerSimulations' own tables. CO2 in the neighboring ISOs is in `zonal.nc` only with `neighbors: "nodes"`, from
+  their gas, coal and oil units; with `"sources"` there is none. Biomass CO2 is not counted.
 
 ## Journal reference
 
