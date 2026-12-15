@@ -105,7 +105,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 | `config/neighbors/loads.csv` | region, bus_id, share; regions `ISONE`, `PJM_East`, `PJM_Rest`, `IESO`; each region's shares sum to 1 |
 | `config/neighbors/monthly_factors.csv` | month, factor; 12 rows |
 | `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh) |
-| `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`) |
+| `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); for `zonal.nc`'s types, a wind row needs `technology` (`onshore_wind` or `offshore_wind`, as genx-tools writes it) unless its name tells (`docs/outputs.md`) |
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
 | `config/neighbors/storage_config.csv` | optional; the columns of `config/gen/storage_config.csv`, plus `region` |
 | `neighbor_load_<year>.csv` | in `TIMESERIES_DIR`: `datetime` (2019 calendar, UTC), then `ISONE`, `PJM_East`, `PJM_Rest`, `IESO` in MW at the 2019 level |

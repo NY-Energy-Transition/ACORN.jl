@@ -740,7 +740,9 @@ unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_
     hydro_cap=hydro_cap, wind=df_wind, solar_upv=df_solar_upv, storage=df_storage, pumped=df_pump,
     neighbor_units=neighbors === nothing ? nothing : neighbors.units,
     neighbor_thermal=neighbors === nothing ? nothing :
-                     CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame))
+                     CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
+    neighbor_renewable=neighbors === nothing ? nothing :
+                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "renewable_config.csv"), DataFrame))
 let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
     moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
     isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *

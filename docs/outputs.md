@@ -105,8 +105,12 @@ Each unit's generation type comes from the table that builds it. For a thermal u
 - `gas_ct`: natural gas, `UnitType` Combustion Turbine, Jet Engine or Internal Combustion;
 - `other_thermal`: any other thermal unit;
 - `hydro`: large hydro (the rows of `hydro_config.csv` that are not `is_small`), and the neighbors' hydro;
-- `wind_onshore`: `wind_config.csv` outside zones J and K, and the neighbors' wind;
-- `wind_offshore`: `wind_config.csv` in zones J and K, where all of New York's offshore wind connects;
+- `wind_onshore` and `wind_offshore`: New York's wind (`wind_config.csv`) and the neighbors' (the `wind` rows of
+  `config/neighbors/renewable_config.csv`), by technology. A `technology` column of `onshore_wind` or `offshore_wind`
+  decides if the table has one, as `test_run`'s and genx-tools' neighbor tables do. Otherwise the start of the unit's
+  name decides, as genx-tools names New York's wind after GenX's technologies: `offshorewind_` for offshore wind,
+  `landbasedwind_` or `onshore_wind_turbine_` for onshore wind. The run stops with an error, before the simulation,
+  if neither tells;
 - `solar_upv`: `solar_upv_config.csv`, and the neighbors' solar.
 
 Distributed solar and small hydro are not generation types: ACORN subtracts them from the load, and `zonal.nc` gives
@@ -278,7 +282,8 @@ CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tabl
 Version 3 adds `zonal.nc` and `unit_summary.csv` to every run and writes `results.nc` only with `results_detail:
 "full"`; version 2 wrote `results.nc` in every run. `timing.json`'s options gain `results_detail`. `interfaces.csv`'s
 `slack_up_mw` and `slack_down_mw`, which earlier versions wrote as 0 in every hour, now hold the slacks. The other files
-are unchanged. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
+are unchanged. `test_run`'s `config/gen/wind_config.csv` gains a `technology` column, from which `zonal.nc` takes its
+wind types. `scripts/compare_runs.py` reads New York's hydrogen generation from `co2_by_unit.csv` and its peak from
 `zonal.nc`, and `scripts/plot_zone_flows.py` reads New York's load from `zonal.nc`; both still read the results of
 earlier versions. `scripts/nodal_prices.py` reads the duals from `results.nc`, so it needs a run with `results_detail:
 "full"`.
