@@ -8,7 +8,8 @@ shedding by zone, New York's hydrogen generation by zone (co2_by_unit.csv) and i
 written before schema version 3, the ThermalStandard units in results.nc whose names start with Hydrogen_), gas
 generation, CO2, imports and exports in total, imports per Source that imports, and the share curtailed by type. For a
 run with neighbors "nodes", the imports and exports include each region's hourly net flow into New York from
-neighbors.csv, and a row per region that imports.
+neighbors.csv, and a row per region that imports; for PJM_East and PJM_Rest, a "PJM" row also gives the imports in
+their summed hourly net flow, which can be compared with the PJM row of a run from before PJM was split.
 """
 import json
 import sys
@@ -69,6 +70,9 @@ def summary(R):
         for g, x in nb.groupby("region"):
             if x.net_export_to_ny_mw.clip(lower=0).sum() > 0:
                 r[f"{g} import (hourly net), GWh"] = x.net_export_to_ny_mw.clip(lower=0).sum() / 1e3
+        pjm = nb[nb.region.isin(["PJM_East", "PJM_Rest"])].groupby("DateTime").net_export_to_ny_mw.sum()
+        if pjm.clip(lower=0).sum() > 0:
+            r["PJM import (hourly net), GWh"] = pjm.clip(lower=0).sum() / 1e3
     c = pd.read_csv(R / "curtailment_summary.csv").groupby("type")[["available_mwh", "curtailed_mwh"]].sum()
     for k in c.index:
         r[f"curtailed {k}, %"] = 100 * c.curtailed_mwh[k] / c.available_mwh[k]
