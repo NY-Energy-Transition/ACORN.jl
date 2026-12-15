@@ -76,3 +76,31 @@ def test_peak_memory_of_a_child_killed_by_sigkill():
     code = "import os, signal; b = b'x' * (300 * 2**20); os.kill(os.getpid(), signal.SIGKILL)"  # allocates 300 MB
     assert subprocess.run([sys.executable, "-c", code]).returncode == -9
     assert job.child_peak_memory_gb() >= 0.25
+
+
+def test_overlap_stages_the_neighboring_years(tmp_path):
+    """With overlap_days above 0, stage() also copies the series of the years before and after the job's year."""
+    job = load("job")
+    data = tmp_path / "data"
+    (data / "runs" / "r" / "config").mkdir(parents=True)
+    (data / "runs" / "r" / "config" / "a.csv").write_text("x\n")
+    (data / "runs" / "r" / "simulation.json").write_text(json.dumps({"fuel_price_file": "ts/fuel.csv"}))
+    (data / "ts" / "h").mkdir(parents=True)
+    (data / "ts" / "fuel.csv").write_text("x\n")
+    names = ["load_baseline", "load_resstock", "load_comstock", "load_ev", "wind", "solar", "hydro"]
+    for year in (1982, 1983, 1985):                     # 1984 is missing, as after a climate experiment's last year
+        for n in names:
+            (data / "ts" / "h" / f"{n}_{year}.csv").write_text("x\n")
+    row = dict(run="r", year="1983", series=json.dumps(["ts/h"]), options=json.dumps({"overlap_days": 7}))
+
+    work = tmp_path / "w1"
+    config, sources = job.stage(row, str(data), work)
+    assert job.overlap_days(row, config) == 7
+    assert "hydro_1982.csv" in sources and "hydro_1983.csv" in sources and "hydro_1985.csv" not in sources
+    assert (work / "series" / "load_ev_1982.csv").exists()
+    assert job.neighbor_years(sources, 1983) == [1982]
+
+    row["options"] = json.dumps({})                     # no overlap: the year's files only
+    config, sources = job.stage(row, str(data), tmp_path / "w2")
+    assert job.overlap_days(row, config) == 0
+    assert sorted(sources) == sorted(f"{n}_1983.csv" for n in names)

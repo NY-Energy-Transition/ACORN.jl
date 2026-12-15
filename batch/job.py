@@ -24,7 +24,9 @@ The same script runs on Hopper, Spiedie, AWS Batch and a laptop. Environment var
 
 Steps:
   1. Copy runs/<run>/config/, runs/<run>/simulation.json, the fuel-price file and each series folder's *_<year>.csv
-     to SCRATCH; later folders replace earlier files of the same name.
+     to SCRATCH; later folders replace earlier files of the same name. With overlap_days above 0 (in the run's
+     simulation.json or the job's options), also copy each folder's *_<year - 1>.csv and *_<year + 1>.csv, which the
+     overlap reads, and record in job.json which of the two years had files (overlap_years_found).
   2. Write simulation.json with the job's options, sim_years, solver and threads.
   3. Run src/FULL_SIMULATION.jl.
   4. Pack the results (batch/pack_results.py).
@@ -98,6 +100,16 @@ def job_index(a, n_rows):
     return i + a.offset
 
 
+def overlap_days(row, config):
+    """The job's overlap_days: its options' value, else the run's simulation.json's, else 0."""
+    return int({**config, **json.loads(row["options"])}.get("overlap_days") or 0)
+
+
+def neighbor_years(sources, year):
+    """The neighboring years (year - 1 and year + 1) that have series files among the staged `sources`."""
+    return [y for y in (year - 1, year + 1) if any(name.endswith(f"_{y}.csv") for name in sources)]
+
+
 def stage(row, data_url, work):
     fs, data = fs_root(data_url)
     run, year = row["run"], int(row["year"])
@@ -105,6 +117,8 @@ def stage(row, data_url, work):
     fs.get(f"{data}/runs/{run}/config/", str(run_dir / "config"), recursive=True)
     fs.get(f"{data}/runs/{run}/simulation.json", str(run_dir / "simulation.json"))
     config = json.loads((run_dir / "simulation.json").read_text())
+    # the overlap (overlap_days, src/year_overlap.jl) reads the neighboring years' series from the same folders
+    years = [year] + ([year - 1, year + 1] if overlap_days(row, config) > 0 else [])
     fuel = config["fuel_price_file"]
     (work / "project" / fuel).parent.mkdir(parents=True, exist_ok=True)
     fs.get(f"{data}/{fuel}", str(work / "project" / fuel))
@@ -114,10 +128,11 @@ def stage(row, data_url, work):
     for layer in json.loads(row["series"]):
         if not fs.isdir(f"{data}/{layer}"):
             raise FileNotFoundError(f"series folder {layer} is not under {data_url}")
-        for path in fs.glob(f"{data}/{layer}/*_{year}.csv"):
-            name = path.rsplit("/", 1)[-1]
-            fs.get(path, str(series / name))
-            sources[name] = layer
+        for y in years:
+            for path in fs.glob(f"{data}/{layer}/*_{y}.csv"):
+                name = path.rsplit("/", 1)[-1]
+                fs.get(path, str(series / name))
+                sources[name] = layer
     needed = [f"load_{c}_{year}.csv" for c in ("baseline", "resstock", "comstock", "ev")] + \
              [f"{k}_{year}.csv" for k in ("wind", "solar", "hydro")]
     missing = [n for n in needed if n not in sources]
@@ -222,6 +237,8 @@ def main(argv=None):
     try:
         config, sources = stage(row, data_url, work)
         info["series_sources"] = sources
+        if overlap_days(row, config) > 0:
+            info["overlap_years_found"] = neighbor_years(sources, int(row["year"]))
         code, status, results, solver, threads, peak_gb = run_julia(row, config, work, code_root)
         info.update(julia_exit=code, run_status=status, solver=solver, threads=threads, julia_peak_memory_gb=peak_gb)
         packed = work / "packed"
