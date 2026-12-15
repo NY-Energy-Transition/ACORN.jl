@@ -3,14 +3,14 @@
 #
 #   (defaults marked *)
 #   transmission_ratings      "static"* | "dynamic" hourly ratios from preprocessing/make_ratings.py:
-#                             interface_ratings_<year>.csv scales the limits of IF_1..IF_11 and line_ratings_<year>.csv
+#                             interface_ratings_<year>.csv scales the limits of IF_1..IF_13 and line_ratings_<year>.csv
 #                             the ratings of the lines that have their own rating (three border lines; both files in
 #                             TIMESERIES_DIR)
 #   tie_limits                "static"* | "hourly"  hourly import and export caps per Source from
 #                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export);
 #                             with neighbors "nodes", the caps of ISO-NE's, PJM's and IESO's Sources bind the flows on
 #                             their border branches and links instead (Ties_* interfaces, add_tie_caps! in neighbors.jl)
-#   internal_interface_slack  true* | false         false makes IF_1..IF_11 hard limits (corridors keep slack)
+#   internal_interface_slack  true* | false         false makes IF_1..IF_14 hard limits (corridors keep slack)
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
 #   zonal_shedding            true | false*         a Shed_<bus> unit at every load bus, cost load_shed_penalty $/MWh
@@ -23,8 +23,9 @@
 #                             interface_branches.csv
 #   export_price              $/MWh (0.01)          what an export earns; imports cost interconnect_prices (one price
 #                             per neighboring system)
-#   neighbors                 "sources"* | "nodes"  "nodes" builds ISO-NE, PJM and IESO as load and generators at their
-#                             external buses (src/neighbors.jl, docs/neighbors.md) and the links of hvdc_config.csv;
+#   neighbors                 "sources"* | "nodes"  "nodes" builds ISO-NE, PJM (PJM_East and PJM_Rest) and IESO as
+#                             load and generators at their external buses (src/neighbors.jl, docs/neighbors.md) and
+#                             the links of hvdc_config.csv;
 #                             only Hydro-Québec stays a Source. Needs zonal_shedding
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
@@ -51,17 +52,20 @@ end
 _ts(name, values) = PSY.SingleTimeSeries(name, TimeArray(TIMESTAMPS_2019, Float64.(values)); scaling_factor_multiplier=nothing)
 
 """
-    attach_interface_ratings!(sys, file, internal_names)
+    attach_interface_ratings!(sys, file, internal_names; static=String[])
 
 Attach the hourly derating of the internal interfaces, as fractions of their static limits. The same ratio scales both
 directions. An interface without a column keeps ratio 1 (it still needs the series: VariableMaxInterfaceFlow is
-applied to every internal interface).
+applied to every internal interface), with a warning unless it is in `static`, as the interface between PJM_East and
+PJM_Rest is.
 """
-function attach_interface_ratings!(sys, file, internal_names)
+function attach_interface_ratings!(sys, file, internal_names; static=String[])
     df = read_hourly_csv(file)
     for name in internal_names
         iface = PSY.get_component(PSY.TransmissionInterface, sys, name)
-        if name in names(df)
+        if name in static
+            ratio = ones(length(TIMESTAMPS_2019))
+        elseif name in names(df)
             ratio = Float64.(df[!, name])
         else
             @warn "No column for $name in $file: its limits stay static"
@@ -167,9 +171,10 @@ end
 """
     set_interface_models!(template, sys; dynamic, internal_slack, duals)
 
-Set one ServiceModel per interface. Internal interfaces (IF_1..IF_11) are VariableMaxInterfaceFlow when their ratings
-vary by hour, with or without slack; the import corridors (IF_<area>_corridor) keep ConstantMaxInterfaceFlow with
-slack; the hourly tie caps (Ties_*) are VariableMaxInterfaceFlow with slack.
+Set one ServiceModel per interface. The interfaces of interfaceflow_limits.csv (IF_1..IF_14) are
+VariableMaxInterfaceFlow when `dynamic` is true (IF_14's hourly ratio stays 1), with or without slack; the import
+corridors (IF_<area>_corridor) keep ConstantMaxInterfaceFlow with slack; the hourly tie caps (Ties_*) are
+VariableMaxInterfaceFlow with slack.
 """
 function set_interface_models!(template, sys; dynamic::Bool, internal_slack::Bool, duals::Bool)
     for iface in PSY.get_components(PSY.TransmissionInterface, sys)

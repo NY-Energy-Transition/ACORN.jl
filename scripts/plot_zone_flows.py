@@ -1,9 +1,9 @@
 """Heatmap of hourly net flow between zones for one week of a simulated year, from export_network_flows' outputs.
 
-Rows are the zone and area pairs joined by at least one branch (NY zones A-K and the ISONE, IESO, PJM and HQ areas);
-color is the net flow in MW, positive from the first-named zone to the second. The week defaults to the seven days
-around the hour of peak NY load (PowerSimulations' ActivePowerTimeSeriesParameter__StandardLoad table), or the first
-week when that table is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any
+Rows are the zone and area pairs joined by at least one branch (NY zones A-K and the ISONE, IESO, PJM_East, PJM_Rest and
+HQ areas); color is the net flow in MW, positive from the first-named zone to the second. The week defaults to the seven
+days around the hour of peak NY load (PowerSimulations' ActivePowerTimeSeriesParameter__StandardLoad table), or the
+first week when that table is absent. Unserved energy by zone (unserved_by_zone.csv) is drawn below the heatmap when any
 occurs.
 
 Example:
