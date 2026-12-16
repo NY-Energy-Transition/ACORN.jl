@@ -116,13 +116,14 @@ end
 One unit for each bus of `rows` (the rows of renewable_config.csv of one kind, or of hydro_config.csv), from them and
 their capacity factors `cf` (a table with a column per Name): named `<region>_<kind>_<bus>`, with Pmax the sum of the
 bus's units' and capacity factors their mean weighted by Pmax, so that the bus's available power in each hour, Pmax
-times capacity factor, is the sum of its units'. The unit's `technology`, if `rows` has that column, is that of the
-largest capacity at the bus. Returns the units, sorted by bus (Name, bus_id, region, Pmax, kind and technology), and
-their capacity factors, a table with a column per Name.
+times capacity factor, is the sum of its units'. The unit's `technology` is `kind`, since it may mix technologies
+(onshore and offshore wind, utility and distributed solar); unit_catalog reports it as the type `kind`. Returns the
+units, sorted by bus (Name, bus_id, region, Pmax, kind and technology), and their capacity factors, a table with a
+column per Name.
 """
 function merge_by_bus(rows, cf, kind)
     merged = DataFrame(Name=String[], bus_id=Int[], region=String[], Pmax=Float64[], kind=String[],
-                       technology=Union{Missing, String}[])
+                       technology=String[])
     series = DataFrame()
     for b in sort(unique(Int.(rows.bus_id)))
         g = rows[Int.(rows.bus_id) .== b, :]
@@ -132,13 +133,7 @@ function merge_by_bus(rows, cf, kind)
         total = sum(P)
         available = sum(P[i] .* Float64.(cf[!, string(g.Name[i])]) for i in eachindex(P))
         series[!, name] = total > 0 ? available ./ total : zeros(length(available))
-        technology = missing
-        if hasproperty(g, :technology)
-            techs = string.(coalesce.(g.technology, ""))
-            by_tech = Dict(t => sum(P[techs .== t]) for t in unique(techs))
-            technology = first(sort(collect(by_tech); by=x -> (-x[2], x[1])))[1]
-        end
-        push!(merged, (name, b, region, total, kind, technology))
+        push!(merged, (name, b, region, total, kind, kind))
     end
     return merged, series
 end
