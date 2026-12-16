@@ -12,7 +12,8 @@
 #   storage_config.csv    (optional) the columns of config/gen/storage_config.csv, plus region
 # and in TIMESERIES_DIR: neighbor_load_<year>.csv (datetime, then one MW column per region, at the 2019 level), and
 # neighbor_wind_<year>.csv, neighbor_solar_<year>.csv and neighbor_hydro_<year>.csv (capacity factors, one column per
-# Name). A capacity-factor file is read only when its table has units.
+# Name). A capacity-factor file is read only when its table has units. With the neighbor_ev option,
+# neighbor_ev_<year>.csv (the columns of neighbor_load_<year>.csv) adds each region's EV load.
 
 # The neighbor regions, each a zone of bus_config.csv: ISO-NE, GenX's PJM_East (buses 124 and 125) and PJM_Rest (132,
 # 134 and 138), and IESO.
@@ -109,13 +110,14 @@ end
 
 """
     build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                     storage_cost)
+                     storage_cost, ev=false)
 
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
 (`config/neighbors`) and the series of `year_series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv`
 gets a StandardLoad `load_<bus>`: its region's series times the bus's share times the factor of the hour's month in
 `monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap),
-the region's own factor if the file has a region column (`neighbor_factors`).
+the region's own factor if the file has a region column (`neighbor_factors`). With `ev`, the bus's share of its
+region's column of `neighbor_ev_<year>.csv` (MW) is added to that load, without the monthly factor.
 A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
 table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
 `renewable_cost` and storage units `storage_cost`, New York's operating costs; otherwise thermal, wind, solar and
@@ -126,7 +128,7 @@ Returns `(bus_load, bus_zone, units, regions)`: each neighbor bus's hourly load 
 (unit, region, technology, bus, pmax_mw) and the regions in `loads.csv`.
 """
 function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                          storage_cost)
+                          storage_cost, ev=false)
     bus_zone_cfg = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
 
     # --- load ---
@@ -147,6 +149,12 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
     region_load = read_hourly_csv(year_series, "neighbor_load")
     absent = setdiff(regions, names(region_load))
     isempty(absent) || error("$load_path has no columns for $(absent)")
+    if ev
+        ev_path = series_path(year_series, "neighbor_ev")
+        region_ev = read_hourly_csv(year_series, "neighbor_ev")
+        absent = setdiff(regions, names(region_ev))
+        isempty(absent) || error("$ev_path has no columns for $(absent)")
+    end
     bus_load = Dict{Int, Vector{Float64}}()
     bus_zone = Dict{Int, String}()
     for r in eachrow(loads)
@@ -154,6 +162,12 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         series = Float64.(region_load[!, region])
         all(>=(0), series) || error("$load_path: negative load in $region")
         bus_load[b] = series .* Float64(r.share) .* hourly_factor[region]
+        if ev
+            ev_series = region_ev[!, region]
+            all(x -> !ismissing(x) && isfinite(x) && x >= 0, ev_series) ||
+                error("$ev_path: missing, non-finite or negative EV load in $region")
+            bus_load[b] .+= Float64.(ev_series) .* Float64(r.share)
+        end
         bus_zone[b] = region
     end
     for b in sort(collect(keys(bus_load)))

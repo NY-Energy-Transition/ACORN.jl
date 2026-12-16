@@ -81,7 +81,9 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
 - Load: a `StandardLoad` named `load_<bus>` at each bus of `loads.csv`. In each hour, its load is the region's column
   of `neighbor_load_<year>.csv` times the bus's share times the factor in `monthly_factors.csv` for the hour's month
   (2019 calendar). The factor is the region's own if the file has a `region` column, and otherwise the same for every
-  region.
+  region. With `neighbor_ev: true`, the bus's share of the region's column of `neighbor_ev_<year>.csv` is added in
+  each hour, without the factor: the monthly factors stand for the growth of the buildings' load, and the EV series
+  for the growth in EV charging.
 - Thermal units (`ThermalStandard`, under the run's `thermal_formulation`): a unit whose row names a `fuel_price_column`
   burns fuel at its heat rate (`HeatRateLM_1`, `HeatRateLM_0`) and that column's weekly price; a unit whose
   `fuel_price_column` is empty (nuclear and hydrogen-fired units, which the fuel price file does not price) has a
@@ -110,6 +112,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
 | `config/neighbors/storage_config.csv` | optional; the columns of `config/gen/storage_config.csv`, plus `region` |
 | `neighbor_load_<year>.csv` | in `TIMESERIES_DIR`: `datetime` (2019 calendar, UTC), then `ISONE`, `PJM_East`, `PJM_Rest`, `IESO` in MW at the 2019 level |
+| `neighbor_ev_<year>.csv` | with `neighbor_ev: true`, in `TIMESERIES_DIR`: `datetime` (2019 calendar, UTC), then the regions' EV load in MW, with the columns of `neighbor_load_<year>.csv` |
 | `neighbor_wind_<year>.csv`, `neighbor_solar_<year>.csv`, `neighbor_hydro_<year>.csv` | in `TIMESERIES_DIR`: `datetime`, then capacity factors, one column per `Name`; read only if the table has units of that kind |
 
 The columns ACORN reads are `region`, `bus_id` and `share` (loads); `Name`, `bus_id`, `UnitType`, `FuelType`, `Pmax`,
@@ -123,7 +126,8 @@ The columns ACORN reads are `region`, `bus_id` and `share` (loads); `Name`, `bus
 - `loads.csv` lists a bus twice, a share is negative, or a region's shares do not sum to 1;
 - `monthly_factors.csv` lacks a month (of a region of `loads.csv`, if it has a `region` column), lists a region that is
   not a neighbor, or has a factor that is not positive;
-- `neighbor_load_<year>.csv` has a negative load;
+- `neighbor_load_<year>.csv` has a negative load, or, with `neighbor_ev: true`, `neighbor_ev_<year>.csv` lacks a
+  region's column or has a missing, non-finite or negative value;
 - a thermal row has neither a `fuel_price_column` nor a `COST_1`, or its `fuel_price_column` names no column of the fuel
   price file;
 - a renewable row's `kind` is not `wind` or `solar`;
@@ -233,6 +237,9 @@ ACORN reads no GenX output. For the paper's runs, ny-energy-transition writes th
   run on TGW's population-weighted temperatures, at the level of the last training year (2019). PJM's total is split
   between PJM_East and PJM_Rest by PJM_East's share of PJM's load, fitted on EIA-930's load by PJM transmission zone
   (Vivek, 2026-12-14; NY-Energy-Transition/ny-load-model#31).
+- EV load (`neighbor_ev: true`): ny-load-model's `neighbor_ev` gives each region's increase in EFS's light-duty-vehicle
+  load from 2018 to the model year, summed over its states, the same in every weather year; IESO takes New York's
+  increase per unit of load (decision of 2026-12-15).
 - Monthly factors: f_m = L̄_run,m / L̄_base,m (Vivek, 2026-12-11), where L̄_run,m is New York's mean load in month *m*
   as the run scales it (the baseline times `load_scaling.base`, plus the ResStock and ComStock components times
   `load_scaling.res` and `load_scaling.com`; not EV, decision 4) and L̄_base,m is New York's mean baseline load in
