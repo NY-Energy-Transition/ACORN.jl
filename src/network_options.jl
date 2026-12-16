@@ -10,6 +10,14 @@
 #                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export);
 #                             with neighbors "nodes", the caps of ISO-NE's, PJM's and IESO's Sources bind the flows on
 #                             their border branches and links instead (Ties_* interfaces, add_tie_caps! in neighbors.jl)
+#   neighbor_tie_caps         "hourly"* | "static"  with neighbors "nodes" and tie_limits "hourly", "static" builds no
+#                             Ties_* interfaces: the border branches' ratings, the corridors and the links' limits
+#                             (hvdc_config.csv) limit the flows to ISO-NE, PJM and IESO. The HQ Sources keep their
+#                             hourly caps
+#   source_schedules          "none"* | "fixed"     "fixed" fixes the flow of each Source with a column in
+#                             tie_schedule_<year>.csv in TIMESERIES_DIR (MW, positive into New York, negative out) to
+#                             that column in every hour, at no cost; its tie_limits caps no longer apply
+#                             (attach_source_schedules!). The other Sources are unchanged
 #   internal_interface_slack  true* | false         false makes IF_1..IF_14 hard limits (corridors keep slack)
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
@@ -45,6 +53,11 @@
 #                             hydro units as one unit of each kind, with summed Pmax and capacity-weighted series
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
+#   monitored_branches        "limited"* | "all"    "limited" builds flows, and flow limits where the branches have
+#                             them, only for the branches that monitored_branch_set keeps (a rating, an interface, an
+#                             hourly rating, two zones or regions, a parallel circuit); the others stay in the PTDF
+#                             network, and their flows in branch_flows.csv are computed from the PTDF and the buses'
+#                             injections (_unmonitored_flows in post_process.jl)
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
@@ -55,8 +68,39 @@ const THERMAL_FORMULATIONS = Dict(
 )
 
 is_corridor(name) = endswith(name, "_corridor")
-# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
+# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly",
+# neighbor_tie_caps "hourly")
 is_tie_cap(name) = startswith(name, "Ties_")
+# The interfaces that limit rated branches' flows to their ratings (branch_rating_interfaces)
+is_branch_rating(name) = startswith(name, "BR_")
+# The ratings (MW) that branch_rating_interfaces moved to interfaces, by branch: the branches are built unrated, and
+# branches.csv reports these ratings
+const BRANCH_RATINGS = Dict{String, Float64}()
+
+"""
+    branch_rating_interfaces(df_branch, names)
+
+The interfaces that limit the flows of branch_config.csv's branches (`df_branch`, named `names`) to their ratings
+when the branches are built unrated, with transmission_ratings "static", branch_flow_limits "auto" and price_duals
+false. A branch with a rating (rating_A, MW; 0 or 99999 for none) gets `BR_<branch>`, over the branch alone, with
+limits of minus and plus its rating. Circuits that join the same two buses in the same direction, which
+PowerNetworkMatrices merges into one flow, get one interface, `BR_<first circuit>`, over all of them, with the
+lowest of their ratings (99999 MW for an unrated circuit): the limit PowerSimulations 0.33.5's StaticBranch puts on
+the merged flow. Returns (name, direction mapping, rating) for each interface, in the order of the branches.
+"""
+function branch_rating_interfaces(df_branch, names)
+    rating(i) = df_branch.rating_A[i] != 0.0 ? Float64(df_branch.rating_A[i]) : 99999.0     # as the branches are built
+    circuits = Dict{Tuple{Int, Int}, Vector{Int}}()
+    for i in 1:nrow(df_branch)
+        push!(get!(circuits, (df_branch.from[i], df_branch.to[i]), Int[]), i)
+    end
+    interfaces = Tuple{String, Dict{String, Float64}, Float64}[]
+    for idx in sort(collect(values(circuits)); by=first)
+        any(i -> rating(i) < 99000.0, idx) || continue
+        push!(interfaces, ("BR_" * names[first(idx)], Dict(names[i] => 1.0 for i in idx), minimum(rating.(idx))))
+    end
+    return interfaces
+end
 
 _ts(name, values) =
     PSY.SingleTimeSeries(name, TimeArray(model_hours(), Float64.(values)); scaling_factor_multiplier=nothing)
@@ -126,6 +170,10 @@ function attach_tie_limits!(sys, df, file, static)
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     for src in PSY.get_components(PSY.Source, sys)
         name = PSY.get_name(src)
+        if name in SCHEDULED_SOURCES
+            println("  $name: follows its schedule, so its caps in $file are not used")
+            continue
+        end
         cols = ("$(name)_import", "$(name)_export")
         all(c -> c in names(df), cols) || error("$file has no columns $(cols) for $name")
         multiplier = PSY.get_active_power_limits(src).max     # natural units, the same field PSI multiplies by
@@ -137,6 +185,95 @@ function attach_tie_limits!(sys, df, file, static)
         PSY.add_time_series!(sys, src, _ts("max_active_power_in", exp_ ./ multiplier))
         println("  $name: mean import cap $(round(sum(imp) / length(imp); digits=1)) of $(s.import_mw) MW, " *
                 "mean export cap $(round(sum(exp_) / length(exp_); digits=1)) of $(s.export_mw) MW")
+    end
+    return
+end
+
+# The Sources whose flow follows a fixed hourly schedule (source_schedules "fixed", attach_source_schedules!)
+const SCHEDULED_SOURCES = Set{String}()
+
+"""
+    attach_source_schedules!(sys, df, file, static)
+
+Fix the hourly flow of each Source with a column in `df` (`file`, read with `read_hourly_csv`; MW, positive into New
+York, negative out of it) to that column, and return those columns. `static` (columns source, import_mw, export_mw)
+holds the Sources' static caps. Columns that name no Source in the system are left out.
+
+PowerSimulations 0.33.5 builds a Source only with ImportExportSourceModel, which bounds its import and export from
+above by the series max_active_power_out and max_active_power_in. Each scheduled Source gets the schedule's positive
+part as the first and its negative part as the second (as fractions of `active_power_limits.max`, as in
+`attach_tie_limits!`), and the construct_device! method below bounds both from below by the same parameters, so the
+flow equals the schedule in every hour of every step. Its offer curves cost 0 \$/MWh and reach at least the schedule's
+peaks, so the objective has no import cost or export revenue for it, and a schedule above the static caps is
+followed, with a warning.
+"""
+function attach_source_schedules!(sys, df, file, static)
+    caps = Dict(r.source => r for r in eachrow(static))
+    PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
+    empty!(SCHEDULED_SOURCES)
+    for src in PSY.get_components(PSY.Source, sys)
+        name = PSY.get_name(src)
+        name in names(df) || continue
+        s = df[!, name]
+        all(x -> !ismissing(x) && isfinite(x), s) || error("$name schedule in $file has missing or non-finite values")
+        imp, exp_ = max.(Float64.(s), 0.0), max.(-Float64.(s), 0.0)
+        c = caps[name]
+        over = count((imp .> c.import_mw + 1e-6) .| (exp_ .> c.export_mw + 1e-6))
+        over > 0 && @warn "$name: the schedule in $file exceeds its static caps ($(c.import_mw) MW import, " *
+                          "$(c.export_mw) MW export) in $over hours; the Source follows the schedule"
+        multiplier = PSY.get_active_power_limits(src).max     # natural units, the same field PSI multiplies by
+        multiplier > 0 || error("$name has no import cap, so its schedule can't be attached")
+        PSY.add_time_series!(sys, src, _ts("max_active_power_out", imp ./ multiplier))
+        PSY.add_time_series!(sys, src, _ts("max_active_power_in", exp_ ./ multiplier))
+        curve(cap) = PSY.CostCurve(value_curve=PSY.PiecewiseIncrementalCurve(0.0, [0.0, cap], [0.0]))
+        PSY.set_operation_cost!(src, PSY.ImportExportCost(;
+            import_offer_curves=curve(max(c.import_mw, maximum(imp))),
+            export_offer_curves=curve(max(c.export_mw, maximum(exp_)))))
+        push!(SCHEDULED_SOURCES, name)
+        println("  $name: fixed to its schedule in $file, mean $(round(sum(s) / length(s); digits=1)) MW, " *
+                "$(count(<(0), s)) hours of export, at no cost")
+    end
+    unused = setdiff(names(df), SCHEDULED_SOURCES)
+    isempty(unused) || println("  No Source for the columns $(join(unused, ", ")) of $file: not used")
+    return df[!, sort(collect(SCHEDULED_SOURCES))]
+end
+
+struct SourceScheduleConstraint <: PSI.ConstraintType end
+
+# Lower bounds for the scheduled Sources (attach_source_schedules!): imports at least max_active_power_out's parameter
+# and exports at least max_active_power_in's, the parameters whose upper bounds PSI adds, which it updates every step.
+# PSI's own lower-bound helper for time-series parameters (add_parameterized_lower_bound_range_constraints) fails in
+# 0.33.5 (it refers to an undefined type), so the constraints are written here as PSI writes the upper bounds. This
+# method is more specific than PSI's (PTDF network model only) and runs PSI's first.
+function PSI.construct_device!(
+    container::PSI.OptimizationContainer,
+    sys::PSY.System,
+    stage::PSI.ModelConstructStage,
+    model::PSI.DeviceModel{PSY.Source, PSI.ImportExportSourceModel},
+    network_model::PSI.NetworkModel{PSI.PTDFPowerModel},
+)
+    invoke(PSI.construct_device!,
+           Tuple{PSI.OptimizationContainer, PSY.System, PSI.ModelConstructStage,
+                 PSI.DeviceModel{PSY.Source, PSI.ImportExportSourceModel},
+                 PSI.NetworkModel{<:PSI.PM.AbstractActivePowerModel}},
+           container, sys, stage, model, network_model)
+    names = [PSY.get_name(d) for d in PSI.get_available_components(model, sys) if PSY.get_name(d) in SCHEDULED_SOURCES]
+    isempty(names) && return
+    time_steps = PSI.get_time_steps(container)
+    jump_model = PSI.get_jump_model(container)
+    for (V, P, meta) in ((PSI.ActivePowerOutVariable, PSI.ActivePowerOutTimeSeriesParameter, "out"),
+                         (PSI.ActivePowerInVariable, PSI.ActivePowerInTimeSeriesParameter, "in"))
+        var = PSI.get_variable(container, V(), PSY.Source)
+        param_container = PSI.get_parameter(container, P(), PSY.Source)
+        mult = PSI.get_multiplier_array(param_container)
+        con = PSI.add_constraints_container!(container, SourceScheduleConstraint(), PSY.Source, names, time_steps;
+                                             meta=meta)
+        for name in names
+            param = PSI.get_parameter_column_refs(param_container, name)
+            for t in time_steps
+                con[name, t] = JuMP.@constraint(jump_model, var[name, t] >= mult[name, t] * param[t])
+            end
+        end
     end
     return
 end
@@ -190,9 +327,12 @@ function set_interface_models!(template, sys; dynamic::Bool, internal_slack::Boo
         name = PSY.get_name(iface)
         corridor = is_corridor(name)
         tie_cap = is_tie_cap(name)
-        formulation = (tie_cap || (dynamic && !corridor)) ? VariableMaxInterfaceFlow : ConstantMaxInterfaceFlow
+        # a branch's rating stays what the branch's own limits are: static and without slack
+        branch_rating = is_branch_rating(name)
+        formulation = (tie_cap || (dynamic && !corridor && !branch_rating)) ? VariableMaxInterfaceFlow :
+                      ConstantMaxInterfaceFlow
         set_service_model!(template, ServiceModel(PSY.TransmissionInterface, formulation, name;
-            use_slacks=corridor || tie_cap || internal_slack,
+            use_slacks=!branch_rating && (corridor || tie_cap || internal_slack),
             duals=duals ? [InterfaceFlowLimit] : DataType[]))
     end
     return
@@ -304,6 +444,104 @@ function PSI.add_constraint_dual!(
     for c in PSI.get_duals(model)
         _add_duals_like_constraints!(container, c, T)
     end
+    return
+end
+
+"""
+    monitored_branch_set(sys; line_ratio=nothing)
+
+The names of the Lines and Transformer2Ws whose flows the model builds with monitored_branches "limited". It keeps a
+branch for any of five reasons; the first three cover every branch whose flow a constraint other than a 99999 MW limit
+uses:
+
+- "rating": a rating in the network data (below 99000 MW), whether the branch keeps it or a `BR_` interface holds it
+  (BRANCH_RATINGS);
+- "interface": a branch of a TransmissionInterface: the `BR_` interfaces, `IF_1` to `IF_14`, the corridors and the
+  `Ties_` interfaces;
+- "hourly rating": a column of `line_ratio`, the hourly ratings of transmission_ratings "dynamic";
+- "areas": a branch joining two areas (New York's zones or the neighbor regions), so that the flows between areas in
+  zone_flows.csv, zonal.nc, neighbors.csv and results.nc are the model's own;
+- "parallel": a circuit joining the same two buses as another. PowerNetworkMatrices merges the circuits of one
+  direction into one flow, `<first circuit>double_circuit`, which PowerSimulations builds if any of them is kept;
+  keeping them all keeps that merged flow in branch_flows.csv, as with "all".
+
+A branch kept for none of them has a rating of 99999 MW, which never binds, and joins two buses of one area. Prints how
+many branches each reason keeps. Call it once the system has all its interfaces; check_monitored_branches checks the
+built model.
+"""
+function monitored_branch_set(sys; line_ratio=nothing)
+    branches = vcat(collect(PSY.get_components(PSY.Line, sys)), collect(PSY.get_components(PSY.Transformer2W, sys)))
+    in_interface = Set{String}()
+    for iface in PSY.get_components(PSY.TransmissionInterface, sys)
+        union!(in_interface, keys(PSY.get_direction_mapping(iface)))
+    end
+    buses(br) = (PSY.get_number(PSY.get_arc(br).from), PSY.get_number(PSY.get_arc(br).to))
+    circuits = Dict{Tuple{Int, Int}, Int}()      # branches between each pair of buses
+    for br in branches
+        pair = minmax(buses(br)...)
+        circuits[pair] = get(circuits, pair, 0) + 1
+    end
+    area(bus) = PSY.get_name(PSY.get_area(bus))
+    hourly = line_ratio === nothing ? String[] : names(line_ratio)
+    kinds = ("rating", "interface", "hourly rating", "areas", "parallel")
+    reasons = Dict(r => 0 for r in kinds)
+    keep = Set{String}()
+    PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
+        for br in branches
+            name = PSY.get_name(br)
+            why = [PSY.get_rating(br) < 99000.0 || haskey(BRANCH_RATINGS, name) ? "rating" : "",
+                   name in in_interface ? "interface" : "",
+                   name in hourly ? "hourly rating" : "",
+                   area(PSY.get_arc(br).from) != area(PSY.get_arc(br).to) ? "areas" : "",
+                   circuits[minmax(buses(br)...)] > 1 ? "parallel" : ""]
+            filter!(!isempty, why)
+            isempty(why) && continue
+            push!(keep, name)
+            foreach(r -> reasons[r] += 1, why)
+        end
+    end
+    println("Monitored branches: $(length(keep)) of $(length(branches)) (" *
+            join(["$(r) $(reasons[r])" for r in kinds], ", ") * "; a branch can have several reasons)")
+    return keep
+end
+
+"""
+    check_monitored_branches(model, sys; line_ratio=nothing)
+
+Stop the run if the built DecisionModel `model` lacks the flow of a branch whose flow a constraint uses: a branch
+with a rating in the network data, in a TransmissionInterface, or with an hourly rating (`line_ratio`), as
+monitored_branch_set lists them. PowerSimulations 0.33.5 sums an interface's flow over the branches that the branch
+models' filter keeps and leaves out the others without a warning, and it builds no flow limit for a branch that the
+filter drops. A merged parallel circuit's flow, `<first circuit>double_circuit`, counts for each of its circuits.
+"""
+function check_monitored_branches(model, sys; line_ratio=nothing)
+    container = PSI.get_optimization_container(model)
+    built = Set{String}()
+    for T in (PSY.Line, PSY.Transformer2W)
+        PSI.has_container_key(container, PSI.PTDFBranchFlow, T) || continue
+        union!(built, axes(PSI.get_expression(container, PSI.PTDFBranchFlow(), T), 1))
+    end
+    merged = [chop(n; tail=length("double_circuit")) for n in built if endswith(n, "double_circuit")]
+    has_flow(name) = name in built || any(m -> name == m || startswith(name, m * "~"), merged)
+    needed = Set{String}()
+    for iface in PSY.get_components(PSY.TransmissionInterface, sys)
+        union!(needed, keys(PSY.get_direction_mapping(iface)))
+    end
+    union!(needed, keys(BRANCH_RATINGS))
+    line_ratio === nothing || union!(needed, names(line_ratio))
+    PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
+        for T in (PSY.Line, PSY.Transformer2W), br in PSY.get_components(T, sys)
+            PSY.get_rating(br) < 99000.0 && push!(needed, PSY.get_name(br))
+        end
+    end
+    # the branches of the system only: line_ratio can name branches not built without the external buses
+    all_branches = Set(PSY.get_name(br) for T in (PSY.Line, PSY.Transformer2W) for br in PSY.get_components(T, sys))
+    missing_flows = sort([b for b in needed if b in all_branches && !has_flow(b)])
+    isempty(missing_flows) ||
+        error("monitored_branches \"limited\" left out the flows of $(length(missing_flows)) branches that a " *
+              "constraint uses (a rating, an interface or an hourly rating): $(join(missing_flows, ", "))")
+    println("  The model has the flows of all $(length(intersect(needed, all_branches))) branches that a constraint " *
+            "uses; it builds $(length(built)) flows, one for each merged parallel circuit")
     return
 end
 
