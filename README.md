@@ -451,6 +451,13 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   as Sources. Only New York's load, wind and solar set the reserve requirements, and only New York's units provide
   reserves. It needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
   `docs/neighbors.md` describes the inputs and outputs.
+- `neighbor_ev`: `false` (default) or `true`, for `neighbors: "nodes"` (with `"sources"` it has no effect). `true`
+  adds each region's EV load from `neighbor_ev_<YEAR>.csv` (in MW, with the columns of `neighbor_load_<YEAR>.csv`) to
+  its buses, in the same shares, without the monthly load factors (`docs/neighbors.md`).
+- `neighbor_renewables`: `"units"` (default) or `"bus"`, for `neighbors: "nodes"`. `"bus"` builds each external bus's
+  wind units as one wind unit, its solar units as one solar unit and its hydro units as one hydro unit, with the
+  units' summed `Pmax` and their capacity factors averaged weighted by `Pmax` (`docs/neighbors.md`). `zonal.nc` and
+  `unit_summary.csv` report the merged wind and solar units as the types `wind` and `solar`.
 - `external_buses`: `false` (default) or `true`, for `neighbors: "sources"`; `"nodes"` always builds the external
   buses. `true` builds the ISO-NE, PJM and IESO buses, the branches to them and the corridors, as britols/sienna_ny
   does. Nothing is injected at those buses when the Sources sit on New York's, so their branches carry only loop flow
