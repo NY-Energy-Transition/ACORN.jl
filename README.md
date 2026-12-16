@@ -207,6 +207,16 @@ GenX's line between the two regions, 10,778 MW each way in `test_run` (9,980 MW 
 least-cost solution builds). PJM_East and PJM_Rest are zones of `bus_config.csv`. `IF_14` is built only with the
 external buses, and its limits stay static even with `transmission_ratings: "dynamic"`.
 
+In `test_run`, the links in `config/grid/hvdc_config.csv`, built only with `neighbors: "nodes"`, have NYISO's
+transfer capabilities. NYISO's Technical Bulletin 223 (recertified 2026-09-08,
+https://www.nyiso.com/documents/20142/2931465/TB-223.pdf) gives Neptune 660 MW (page 1) and HTP 660 MW (page 2), each
+for imports to New York only, and Linden VFT (`VFT`) 315 MW in both directions (page 1), so Neptune's and HTP's
+`Pmin` is 0. `NPX1385CSC` (21-80) stands for two ties between Connecticut and Long Island, both at bus 80 (Northport)
+in the network: the Cross-Sound Cable, 330 MW in both directions (TB-223, page 1), and the 1385 Northport-Norwalk
+cable, 200 MW in both directions. TB-223 does not cover the 1385 cable; its transfer capability is from NYISO's
+transfer limitations report of 2026-12-15 (`SCH - NPX_1385`, https://mis.nyiso.com/public/pdf/ttcf/20261215ttcf.pdf,
+page 3). `NPX1385CSC`'s limits are ±530 MW, their sum.
+
 `runs/test_run/simulation.json` sets `sim_years` to 1982 through 2018, but the repository's series cover 1983 only.
 To run `test_run`, set `RUN_NAME="test_run"` in `config.env` and change `sim_years` to `1983`.
 

@@ -58,7 +58,9 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
   stay unrated.
 - Links: each row of `hvdc_config.csv` with a nonzero `status` becomes a lossless `TwoTerminalGenericHVDCLine` (device
   model `HVDCTwoTerminalLossless`) from `from_bus` (external) to `to_bus` (New York), with its flow between `Pmin` and
-  `Pmax`: NPX1385CSC 21-80 at ±530 MW, Neptune 124-79, HTP 125-81 and VFT 125-81 at ±660 MW each.
+  `Pmax`. In `test_run`, these limits are NYISO's transfer capabilities (sources in `README.md`): NPX1385CSC 21-80
+  (the Cross-Sound Cable and the 1385 Northport-Norwalk cable) at ±530 MW, Neptune 124-79 and HTP 125-81 at 0 to 660
+  MW (imports only) and VFT 125-81 at ±315 MW.
 - Tie limits to ISO-NE, PJM and IESO: the ratings of the border branches (`rating_A` in `branch_config.csv`: 29-37
   200 MW, 35-73 1400 MW, 48-100 450 MW, 54-102 and 54-103 650 MW each, 66-134 315 MW, 67-138 660 MW, 75-124 2000
   MW), the links' limits and the corridors. With `tie_limits: "hourly"` and `neighbor_tie_caps: "hourly"` (its
@@ -218,7 +220,8 @@ By Vivek:
      proportion to the buses' tie ratings. Whether flows then split as they did historically (2026-12-11) has not been
      checked.
   6. The validation below is not run yet.
-  7. The links' limits are those of `hvdc_config.csv`.
+  7. The links' limits are those of `hvdc_config.csv`. Changed on 2026-12-16 to NYISO's transfer capabilities
+     (`README.md`): Neptune and HTP 660 MW for imports only, VFT ±315 MW; NPX1385CSC keeps ±530 MW.
   8. The corridors leave out the links, and the HQ Sources keep `tie_limits: "hourly"`.
   9. The tie limits to ISO-NE, PJM and IESO are the ratings of the border branches and the links, not GenX's hourly
      caps.
@@ -270,11 +273,11 @@ uses one `fuel_price_file` for every weather year.
 - Prices: `neighbors.csv` has no price column. A region's price would be the load-weighted mean of its buses' nodal
   prices, from the duals that `price_duals` records; `scripts/nodal_prices.py` has not been checked with load at the
   external buses.
-- Asymmetric link limits, such as import-only Neptune and HTP (NYISO Technical Bulletin 223,
-  https://www.nyiso.com/documents/20142/2931465/TB-223.pdf): the code builds each link between `Pmin` and `Pmax`, so
-  an import-only link needs only `Pmin` 0 in `hvdc_config.csv`. TB-223 also gives VFT's transfer capability as 315 MW
-  and the Cross-Sound Cable's as 330 MW, against 660 MW and 530 MW in `hvdc_config.csv` (NPX1385CSC's name suggests it
-  also includes the 1385 Northport–Norwalk cable).
+- Link Sources in a `"sources"` run: `external_interconnects.csv` gives `PJM_HVDC_Neptune` -660 to 660 MW and
+  `PJM_HTP_VFT` -1320 to 1320 MW, while Neptune imports only and HTP and VFT together import up to 975 MW and export
+  up to 315 MW. With `tie_limits: "hourly"`, the least-cost run's caps for 2012 let the Neptune Source export in 591
+  hours (up to 660 MW) and the HTP and VFT Source import 1230 MW in every hour. Whether these Sources should take the
+  links' limits is not decided.
 - Corridor limits: the corridors keep the limits of the `"sources"` model. A limit below the sum of a corridor's
   branch ratings would need a new column in `external_interconnects.csv`.
 - Neighbor pumped storage has no table of its own: genx-tools writes it into `storage_config.csv` with the batteries,
