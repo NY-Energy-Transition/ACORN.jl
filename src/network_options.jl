@@ -31,6 +31,8 @@
 #                             load and generators at their external buses (src/neighbors.jl, docs/neighbors.md) and
 #                             the links of hvdc_config.csv;
 #                             only Hydro-Québec stays a Source. Needs zonal_shedding
+#   neighbor_ev               true | false*         with "nodes", add neighbor_ev_<year>.csv's EV load to each
+#                             region's load, without its monthly factor; no effect with "sources"
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
 
