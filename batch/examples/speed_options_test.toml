@@ -5,9 +5,11 @@
 # PowerSimulations' Update, Solve and Update State sections; simulation.log ends with their totals.
 # Each step after the first changes the model PowerSimulations solved before, and Gurobi then starts from the previous
 # basis and, with LPWarmStart 1 (its default), does not presolve; LPWarmStart 0 ignores the basis and 2 presolves with
-# it. The LPWarmStart variants need Gurobi, so the batch names it rather than the site's solver. Every variant holds
-# the branches' ratings in BR_ interfaces, so no branch has flow limits; "limited" also leaves out the flows of the
-# branches that nothing needs (monitored_branch_set).
+# it. The LPWarmStart variants need Gurobi, so the batch names it rather than the site's solver. Every variant but
+# branch_limits limits the rated branches' flows with BR_ interfaces, so no branch has flow limits; branch_limits
+# (branch_flow_limits "always") gives every branch its limits, the model before the BR_ interfaces. "limited" also
+# leaves out the flows of the branches that nothing needs (monitored_branch_set); without branch limits that changes
+# no constraint, only the flows PowerSimulations builds and stores.
 # speed_options_lc_test.toml runs the "limited" variants on the run without merged neighbor units.
 # Expand with:  python batch/manifest.py batch/examples/speed_options_test.toml
 # (speed_options_test.csv beside this file is its manifest)
@@ -26,6 +28,10 @@ series = ["time_series/{climate}/shared", "time_series/{climate}/runs/lc", "time
 
 [[variants]]
 name = "base"
+
+[[variants]]
+name = "branch_limits"
+options = { branch_flow_limits = "always" }
 
 [[variants]]
 name = "warm_start_0"
