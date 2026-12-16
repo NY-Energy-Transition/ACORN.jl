@@ -595,6 +595,9 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
         put("reserve_provision_mw", provision, ("time", "zone", "reserve"), "MW", "reserve provided")
         put("reserve_requirement_mw", requirement, ("time", "reserve"), "MW", "reserve requirement")
         put("reserve_shortfall_mw", shortfall, ("time", "reserve"), "MW", "reserve requirement not met (slack)")
+        defVar(ds, "interface_kind", [is_branch_rating(n) ? "branch" : "interface" for n in interfaces], ("interface",);
+               attrib=["long_name" => "branch: a BR_<branch> interface, which limits one branch's flow to its " *
+                                      "rating; interface: the others"])
         put("interface_slack_up_mw", if_up, ("time", "interface"), "MW", "flow above the interface's upper limit")
         put("interface_slack_down_mw", if_down, ("time", "interface"), "MW",
             "flow below the interface's lower limit")

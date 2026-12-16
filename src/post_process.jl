@@ -187,7 +187,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         name = PSY.get_name(br)
         arc = PSY.get_arc(br)
         f, t = PSY.get_number(arc.from), PSY.get_number(arc.to)
-        rating = PSY.get_rating(br)
+        # a branch whose flow a BR_ interface limits is built unrated (branch_rating_interfaces)
+        rating = get(BRANCH_RATINGS, name, PSY.get_rating(br))
         unlimited = rating >= 99998.0
         hourly = line_ratio !== nothing && name in names(line_ratio)
         at_limit = 0
@@ -282,6 +283,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         # PowerSimulations' InterfaceTotalFlow adds the up slack to the branch flows and subtracts the down slack
         # (PowerSimulations 0.33.5, services_models/transmission_interface.jl); flow_mw is the branch flows alone
         ifl.flow_mw .= ifl.flow_mw .- ifl.slack_up_mw .+ ifl.slack_down_mw
+        # "branch" for a BR_<branch> interface, which limits one branch's flow to its rating; "interface" for the others
+        ifl.kind = [is_branch_rating(n) ? "branch" : "interface" for n in ifl.interface]
         sort!(ifl, [:interface, :DateTime])
         CSV.write(joinpath(path, "interfaces.csv"), ifl)
     end
