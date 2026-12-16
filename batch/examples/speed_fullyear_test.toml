@@ -1,0 +1,64 @@
+# Whether 96 jobs on one EPYC node keep their speed over a full year, with every job stepping at once for most of
+# the run (the packing test's jobs were too short for that). The run, options and rows are speed_scaling_test's, over
+# the whole year: 16 identical variants of the least-cost run in the six years whose neighbors on both sides have
+# series, 96 rows. Submit as one array of 96 on one EPYC node, with peak memory and time per step as the results.
+# Expand with:  python batch/manifest.py batch/examples/speed_fullyear_test.toml
+name = "speed_fullyear_test"
+years = [1994, 2012, 2013, 2014, 2015, 2016]
+climates = ["historical"]
+solver = "gurobi"
+options = { neighbors = "nodes", overlap_days = 7, monitored_branches = "limited",
+            solver_options = { LPWarmStart = 0 } }
+
+[[runs]]
+name = "lc"
+series = ["time_series/{climate}/shared", "time_series/{climate}/runs/lc", "time_series/{climate}/ties",
+          "time_series/{climate}/neighbors"]
+
+[[variants]]
+name = "r01"
+
+[[variants]]
+name = "r02"
+
+[[variants]]
+name = "r03"
+
+[[variants]]
+name = "r04"
+
+[[variants]]
+name = "r05"
+
+[[variants]]
+name = "r06"
+
+[[variants]]
+name = "r07"
+
+[[variants]]
+name = "r08"
+
+[[variants]]
+name = "r09"
+
+[[variants]]
+name = "r10"
+
+[[variants]]
+name = "r11"
+
+[[variants]]
+name = "r12"
+
+[[variants]]
+name = "r13"
+
+[[variants]]
+name = "r14"
+
+[[variants]]
+name = "r15"
+
+[[variants]]
+name = "r16"
