@@ -102,6 +102,7 @@ solver_name          = lowercase(get(config, "solver", "gurobi"))
 mip_gap              = Float64(get(config, "mip_gap", 1e-2))
 time_limit           = Float64(get(config, "time_limit", 10000.0))
 solver_threads       = get(config, "threads", nothing)
+solver_log           = get(config, "solver_log", false)
 start_step           = Int(get(config, "start_step", 1))
 max_steps            = get(config, "max_steps", nothing)
 price_duals          = get(config, "price_duals", false)
@@ -890,6 +891,8 @@ PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 ###############################################################################
 isdir(staging_dir) && rm(staging_dir; recursive=true)
 mkpath(staging_dir)
+# With solver_log, the solver writes its log for every step here; it moves to the year's output folder at the end
+solver_log_path = joinpath(staging_dir, "solver.log")
 
 solver = if solver_name == "gurobi"
     optimizer_with_attributes(
@@ -898,7 +901,7 @@ solver = if solver_name == "gurobi"
         "OutputFlag"  => 1,
         "LogToConsole" => 0,
         #"DualReductions"  => 0,   # ← disambiguates infeas vs unbounded
-        #"LogFile"     => joinpath(year_output_dir, "gurobi.log"),
+        (solver_log ? ("LogFile" => solver_log_path,) : ())...,
         "MIPGap"      => mip_gap,
         (solver_threads === nothing ? () : ("Threads" => Int(solver_threads),))...,
     )
@@ -907,7 +910,8 @@ else
         HiGHS.Optimizer,
         "time_limit"  => time_limit,
         "mip_rel_gap" => mip_gap,
-        "output_flag" => false,
+        "output_flag" => solver_log,
+        (solver_log ? ("log_to_console" => false, "log_file" => solver_log_path) : ())...,
         (solver_threads === nothing ? () : ("threads" => Int(solver_threads),))...,
     )
 end
@@ -981,7 +985,7 @@ models = SimulationModels(
             name="UC",
             optimizer=solver,
             initialize_model=false,
-            optimizer_solve_log_print=false,
+            optimizer_solve_log_print=solver_log,     # PowerSimulations silences the solver otherwise
             check_numerical_bounds=false,
             # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
             # made each linear step 5-10 times slower, and Gurobi uses start values only for MIPs
@@ -1148,6 +1152,7 @@ end
 psi_log = joinpath(results.path, "logs", "simulation.log")
 isfile(psi_log) && cp(psi_log, joinpath(results_path, "simulation.log"); force=true)
 mv(trace_path, joinpath(results_path, "step_trace.csv"))
+isfile(solver_log_path) && mv(solver_log_path, joinpath(results_path, "solver.log"))
 isdir(year_output_dir) && rm(year_output_dir; recursive=true)
 mv(results_path, year_output_dir)
 rm(staging_dir; recursive=true)
