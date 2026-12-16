@@ -494,7 +494,7 @@ adoption.
 
 Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`, and a batch job's in
 `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`. Running a year again replaces its folder once the new run
-has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 3, which
+has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 4, which
 `timing.json` records).
 
 Each year's results folder holds `zonal.nc`, the hourly results by zone, and `unit_summary.csv`, each unit's totals

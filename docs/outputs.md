@@ -1,6 +1,6 @@
 # ACORN's outputs
 
-This document is the results schema, version 3. Each year's `timing.json` records the version in `schema_version`.
+This document is the results schema, version 4. Each year's `timing.json` records the version in `schema_version`.
 A change to the layout, a file's name or a column's name or meaning raises the version, and this document says what
 changed.
 
