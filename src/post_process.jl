@@ -143,10 +143,11 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
   link (NY zones and the ISONE, IESO, PJM_East and PJM_Rest areas), positive from the first-named to the second,
   summed over the branches and links between them;
 - `ties.csv`: hourly import and export per Source with its zone and caps;
-- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
-  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps; with the external
-  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the directed sum of the interface's branch
-  flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below lb_mw;
+- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes", tie_limits
+  "hourly" and neighbor_tie_caps "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their
+  hourly caps; with the external buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the
+  directed sum of the interface's branch flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below
+  lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM_East, PJM_Rest, IESO), and the PTDF reference-bus slack (unserved:
   SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
