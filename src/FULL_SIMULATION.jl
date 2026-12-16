@@ -107,6 +107,7 @@ println("Processing year: $(sim_year)")
 transmission_ratings = get(config, "transmission_ratings", "static")
 tie_limits_mode      = get(config, "tie_limits", "static")
 neighbor_tie_caps    = get(config, "neighbor_tie_caps", "hourly")
+source_schedules     = get(config, "source_schedules", "none")
 internal_slack       = get(config, "internal_interface_slack", true)
 interface_penalty    = get(config, "interface_penalty", nothing)
 zonal_shedding       = get(config, "zonal_shedding", false)
@@ -152,6 +153,7 @@ external_buses isa Bool || error("external_buses must be true or false")
           "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
 neighbor_tie_caps in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\"")
+source_schedules in ("none", "fixed") || error("source_schedules must be \"none\" or \"fixed\"")
 results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
@@ -850,6 +852,7 @@ interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
 interface_bounds = Dict()
+schedules = nothing
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
     f_if = series_path(year_series, "interface_ratings")
@@ -862,6 +865,11 @@ if transmission_ratings == "dynamic"
     else
         @warn "No $(f_line): line ratings stay static"
     end
+end
+if source_schedules == "fixed"
+    println("Attaching Source schedules...")
+    schedules = attach_source_schedules!(sys, read_hourly_csv(year_series, "tie_schedule"),
+                                         series_path(year_series, "tie_schedule"), source_static)
 end
 if tie_limits_mode == "hourly"
     println("Attaching hourly tie limits...")
@@ -1109,7 +1117,7 @@ println("Total simulation objective value: $(round(total_objective; digits=2))")
 export_network_flows(results_uc, sys, results_path;
     interface_ratio=interface_ratio, line_ratio=line_ratio, tie_caps=tie_caps, tie_static=source_static,
     shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions,
-    interface_bounds=interface_bounds)
+    interface_bounds=interface_bounds, schedules=schedules)
 # A failure in the neighbors' outputs is logged rather than stopping the run before its other outputs.
 if neighbors !== nothing
     try
@@ -1151,7 +1159,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "flexible_demand_shifted_mwh" => flex_shifted,
         "overlap" => overlap_info,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
-                          "neighbor_tie_caps" => neighbor_tie_caps,
+                          "neighbor_tie_caps" => neighbor_tie_caps, "source_schedules" => source_schedules,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
