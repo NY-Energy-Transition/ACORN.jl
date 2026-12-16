@@ -1,6 +1,6 @@
 # How much each job slows down when many share a node, so a production batch can be packed. Every job is the
 # least-cost run with neighbors "nodes", the BR_ interfaces and the "limited" branch filter, solved from scratch with
-# Gurobi on one thread (one core, CPUS_PER_TASK=2), over 1-14 April after 7 days of warm-up. The ten variants are
+# Gurobi on one thread (one core, CPUS_PER_TASK=2), over 1-14 April after 7 days of warm-up. The sixteen variants are
 # identical; with the six years they give 96 rows, and a node running N jobs takes rows 0 to N-1, so the first ten
 # rows run at every packing level and can be compared job by job. The years are the least-cost run's years whose
 # neighbors on both sides have series too, as the 7 days of overlap need. Submit one array per node,
