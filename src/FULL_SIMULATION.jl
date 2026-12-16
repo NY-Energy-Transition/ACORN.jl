@@ -107,6 +107,7 @@ price_duals          = get(config, "price_duals", false)
 export_price         = get(config, "export_price", 0.01)
 neighbors_mode       = get(config, "neighbors", "sources")
 neighbor_ev          = get(config, "neighbor_ev", false)
+neighbor_renewables  = get(config, "neighbor_renewables", "units")
 storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
@@ -150,6 +151,8 @@ neighbor_nodes && !zonal_shedding &&
 neighbor_ev isa Bool || error("neighbor_ev must be true or false, not $(repr(neighbor_ev))")
 neighbor_ev && !neighbor_nodes &&
     println("neighbor_ev: no neighbors' load with neighbors \"sources\", so their EV load is not read")
+neighbor_renewables in ("units", "bus") ||
+    error("neighbor_renewables must be \"units\" or \"bus\", not $(repr(neighbor_renewables))")
 haskey(THERMAL_FORMULATIONS, thermal_formulation) ||
     error("thermal_formulation must be one of $(sort(collect(keys(THERMAL_FORMULATIONS))))")
 if !internal_slack && !zonal_shedding
@@ -775,7 +778,8 @@ if neighbor_nodes
     println("Building the neighbors' load and generators...")
     neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), year_series, hourly_fuelcost,
                                  df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
-                                 renewable_cost=renewable_cost, storage_cost=storage_cost, ev=neighbor_ev)
+                                 renewable_cost=renewable_cost, storage_cost=storage_cost, ev=neighbor_ev,
+                                 renewables=neighbor_renewables)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
@@ -786,8 +790,7 @@ unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_
     neighbor_units=neighbors === nothing ? nothing : neighbors.units,
     neighbor_thermal=neighbors === nothing ? nothing :
                      CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
-    neighbor_renewable=neighbors === nothing ? nothing :
-                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "renewable_config.csv"), DataFrame))
+    neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable)
 let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
     moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
     isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *

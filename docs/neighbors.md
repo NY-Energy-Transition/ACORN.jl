@@ -93,6 +93,14 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
 - Hydro: every row of `hydro_config.csv`, whatever its `is_small`, is a dispatchable run-of-river `HydroDispatch` unit
   with its capacity factors times `Pmax`, at 3 $/MWh, as New York's large hydro. (New York's small hydro is subtracted
   from its zones' load instead.)
+- Units per bus (`neighbor_renewables: "bus"`): each bus's wind units are built as one wind unit, its solar units as
+  one solar unit and its hydro units as one hydro unit, named `<region>_<kind>_<bus>` (`ISONE_wind_21`), for a smaller
+  model (`merge_by_bus`). Its `Pmax` is the sum of the units' and its capacity factor in each hour their mean weighted
+  by `Pmax`, so the bus's available energy is unchanged. Merging happens in ACORN, not in the series, because the
+  weights depend on each run's capacities while a climate's `neighbor_*_<year>.csv` series serve every run. A merged
+  wind unit may mix onshore and offshore wind, and a merged solar unit utility and distributed solar, so `zonal.nc`
+  and `unit_summary.csv` report them as the types `wind` and `solar` (`docs/outputs.md`); a merged hydro unit is
+  `hydro`. With `"units"`, the default, each row is a unit, with the types it had before.
 - Storage, if `storage_config.csv` exists: built by ACORN's storage builder unchanged, as New York's lithium-ion
   storage (`EnergyReservoirStorage`, `EndCap` MW, `EndEnergyCap` MWh, efficiency 0.92 each way, state of charge
   between 10% and 100%, starting at 50%, discharging at `storage_discharge_cost`).

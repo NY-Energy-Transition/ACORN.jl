@@ -6,8 +6,11 @@
 # the units of each.
 const GENERATION_TYPES = ["nuclear", "gas_cc", "gas_ct", "gas_oil_steam", "oil", "coal", "hydrogen", "other_thermal",
                           "hydro", "wind_onshore", "wind_offshore", "solar_upv"]
+# The types of the neighbors' merged wind and solar units (neighbor_renewables "bus"), which may mix technologies;
+# zonal.nc's `type` dimension has them, after GENERATION_TYPES, only in a run with such units (generation_types)
+const MERGED_TYPES = ["wind", "solar"]
 # The types with an available power in each hour; the part of it not dispatched is curtailment
-const CURTAILABLE_TYPES = ["hydro", "wind_onshore", "wind_offshore", "solar_upv"]
+const CURTAILABLE_TYPES = ["hydro", "wind_onshore", "wind_offshore", "solar_upv", "wind", "solar"]
 const STORAGE_TYPES = ["battery", "pumped_hydro"]
 # The values of a wind unit's `technology`, and the name prefixes that genx-tools gives wind units after GenX's
 # technologies (src/genx.jl in NY-Energy-Transition/genx-tools)
@@ -57,18 +60,28 @@ function thermal_type(unit_type, fuel)
 end
 
 """
+    generation_types(catalog)
+
+The generation types of zonal.nc's `type` dimension for a run whose units are `catalog` (from unit_catalog):
+GENERATION_TYPES, then those of MERGED_TYPES that a unit has.
+"""
+generation_types(catalog) = vcat(GENERATION_TYPES, filter(t -> t in catalog.type, MERGED_TYPES))
+
+"""
     unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
                  neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
 
 One row per unit that the model dispatches, from the tables that build them (config/gen and, with neighbors "nodes",
-`neighbor_units` from build_neighbors! and config/neighbors/thermal_config.csv and renewable_config.csv): `unit`,
-`type` (GENERATION_TYPES or STORAGE_TYPES), `zone` (a New York zone or a neighbor region), `bus`, `capacity_mw` (Pmax,
-or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherwise ""), `heat_rate` (MMBtu/MWh) and
-`no_load` (MMBtu/h). A wind unit's type comes from wind_type. Fuel is counted for New York's thermal and hydrogen
-units, as in co2_by_unit.csv, and for the neighbors' thermal units with a `fuel_price_column`; the neighbors' units
-with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_ units, the Sources and the flexible demand
-devices are not units here. Stops with an error, before the simulation starts, if a unit name repeats, wind_type
-gives no type for a wind unit, or a counted fuel has no CO2 factor in CO2_KG_PER_MMBTU.
+`neighbor_units` and `neighbor_renewable` from build_neighbors! and config/neighbors/thermal_config.csv): `unit`,
+`type` (GENERATION_TYPES, MERGED_TYPES or STORAGE_TYPES), `zone` (a New York zone or a neighbor region), `bus`,
+`capacity_mw` (Pmax, or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherwise ""),
+`heat_rate` (MMBtu/MWh) and `no_load` (MMBtu/h). A wind unit's type comes from wind_type; a neighbor's merged wind or
+solar unit, whose `technology` is its kind (merge_by_bus), has the type `wind` or `solar`. Fuel is counted for New
+York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units with a
+`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_
+units, the Sources and the flexible demand devices are not units here. Stops with an error, before the simulation
+starts, if a unit name repeats, wind_type gives no type for a wind unit, or a counted fuel has no CO2 factor in
+CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
                       neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
@@ -111,8 +124,11 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
         ren = neighbor_renewable === nothing ? Dict() : Dict(string(r.Name) => r for r in eachrow(neighbor_renewable))
         by_technology = Dict("solar" => "solar_upv", "hydro" => "hydro", "storage" => "battery")
         for u in eachrow(neighbor_units)
-            if u.technology == "wind"
-                type = wind_type(u.unit, haskey(ren, u.unit) ? technology(ren[u.unit]) : missing)
+            tech = haskey(ren, u.unit) ? technology(ren[u.unit]) : missing
+            if u.technology in MERGED_TYPES && isequal(tech, u.technology)        # a merged unit (merge_by_bus)
+                add!(u.unit, u.technology, u.region, u.bus, u.pmax_mw)
+            elseif u.technology == "wind"
+                type = wind_type(u.unit, tech)
                 type === nothing ? push!(untyped_wind, u.unit) : add!(u.unit, type, u.region, u.bus, u.pmax_mw)
             elseif u.technology == "thermal"
                 r = th[u.unit]
@@ -274,7 +290,8 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
     areas = unique(values(zone_of_bus))
     zones = vcat(sort(intersect(areas, ny_zones)), sort(setdiff(areas, ny_zones)))
     zi = Dict(z => i for (i, z) in enumerate(zones))
-    ti = Dict(t => i for (i, t) in enumerate(GENERATION_TYPES))
+    types = generation_types(catalog)
+    ti = Dict(t => i for (i, t) in enumerate(types))
     si = Dict(t => i for (i, t) in enumerate(STORAGE_TYPES))
     bus_zone_of(c) = zone_of_bus[PSY.get_number(PSY.get_bus(c))]
     # a unit's zone is its bus's, where its power enters the network (FULL_SIMULATION.jl warns where a table differs)
@@ -290,9 +307,9 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
                 Dict(string(r.unit) => string(r.zone) for r in eachrow(shed_units))
 
     # --- generation, storage, curtailment, fuel and CO2 ---
-    gen_units = filter(r -> r.type in GENERATION_TYPES, catalog)
+    gen_units = filter(r -> r.type in types, catalog)
     gen_index = Dict(r.unit => (zi[r.zone], ti[r.type]) for r in eachrow(gen_units))
-    generation = zeros(nt, nz, length(GENERATION_TYPES))
+    generation = zeros(nt, nz, length(types))
     unknown = Set{String}()
     # Each table is reduced as it is read and then dropped; unit_summary.csv's totals are computed on the way
     gen_total, hours_on = Dict{String, Float64}(), Dict{String, Int}()
@@ -324,9 +341,9 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
 
     # Available and curtailed power of the curtailable types; NaN for the other types
     curtailable = filter(r -> r.type in CURTAILABLE_TYPES, catalog)
-    available = fill(NaN, nt, nz, length(GENERATION_TYPES))
-    curtailed = fill(NaN, nt, nz, length(GENERATION_TYPES))
-    for t in CURTAILABLE_TYPES
+    available = fill(NaN, nt, nz, length(types))
+    curtailed = fill(NaN, nt, nz, length(types))
+    for t in intersect(CURTAILABLE_TYPES, types)
         available[:, :, ti[t]] .= 0.0
         curtailed[:, :, ti[t]] .= 0.0
     end
@@ -365,7 +382,7 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
     # storage_cost).
     source_index = Dict(PSY.get_name(s) => (zi[bus_zone_of(s)],) for s in PSY.get_components(PSY.Source, sys))
     shed_index = Dict(u => (zi[z],) for (u, z) in shed_zone)
-    cost = zeros(nt, nz, length(GENERATION_TYPES))
+    cost = zeros(nt, nz, length(types))
     source_cost, unserved_cost = zeros(nt, nz), zeros(nt, nz)
     cost_total = Dict{String, Float64}()
     for key in PSI.list_expression_names(res)
@@ -525,7 +542,7 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
         defDim(ds, "time", nt)
         units = "hours since " * Dates.format(first(times), "yyyy-mm-dd HH:MM:SS")
         defVar(ds, "time", Int64, ("time",); attrib=["units" => units, "calendar" => "standard"])[:] = times
-        for (dim, labels) in (("zone", zones), ("type", GENERATION_TYPES), ("storage_type", STORAGE_TYPES),
+        for (dim, labels) in (("zone", zones), ("type", types), ("storage_type", STORAGE_TYPES),
                               ("fuel", fuels), ("reserve", products), ("interface", interfaces),
                               ("zone_pair", pairs))
             defDim(ds, dim, length(labels))
