@@ -51,6 +51,11 @@
 #                             hydro units as one unit of each kind, with summed Pmax and capacity-weighted series
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
+#   monitored_branches        "limited"* | "all"    "limited" builds flows, and flow limits where the branches have
+#                             them, only for the branches that monitored_branch_set keeps (a rating, an interface, an
+#                             hourly rating, two zones or regions, a parallel circuit); the others stay in the PTDF
+#                             network, and their flows in branch_flows.csv are computed from the PTDF and the buses'
+#                             injections (_unmonitored_flows in post_process.jl)
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
@@ -437,6 +442,104 @@ function PSI.add_constraint_dual!(
     for c in PSI.get_duals(model)
         _add_duals_like_constraints!(container, c, T)
     end
+    return
+end
+
+"""
+    monitored_branch_set(sys; line_ratio=nothing)
+
+The names of the Lines and Transformer2Ws whose flows the model builds with monitored_branches "limited". It keeps a
+branch for any of five reasons; the first three cover every branch whose flow a constraint other than a 99999 MW limit
+uses:
+
+- "rating": a rating in the network data (below 99000 MW), whether the branch keeps it or a `BR_` interface holds it
+  (BRANCH_RATINGS);
+- "interface": a branch of a TransmissionInterface: the `BR_` interfaces, `IF_1` to `IF_14`, the corridors and the
+  `Ties_` interfaces;
+- "hourly rating": a column of `line_ratio`, the hourly ratings of transmission_ratings "dynamic";
+- "areas": a branch joining two areas (New York's zones or the neighbor regions), so that the flows between areas in
+  zone_flows.csv, zonal.nc, neighbors.csv and results.nc are the model's own;
+- "parallel": a circuit joining the same two buses as another. PowerNetworkMatrices merges the circuits of one
+  direction into one flow, `<first circuit>double_circuit`, which PowerSimulations builds if any of them is kept;
+  keeping them all keeps that merged flow in branch_flows.csv, as with "all".
+
+A branch kept for none of them has a rating of 99999 MW, which never binds, and joins two buses of one area. Prints how
+many branches each reason keeps. Call it once the system has all its interfaces; check_monitored_branches checks the
+built model.
+"""
+function monitored_branch_set(sys; line_ratio=nothing)
+    branches = vcat(collect(PSY.get_components(PSY.Line, sys)), collect(PSY.get_components(PSY.Transformer2W, sys)))
+    in_interface = Set{String}()
+    for iface in PSY.get_components(PSY.TransmissionInterface, sys)
+        union!(in_interface, keys(PSY.get_direction_mapping(iface)))
+    end
+    buses(br) = (PSY.get_number(PSY.get_arc(br).from), PSY.get_number(PSY.get_arc(br).to))
+    circuits = Dict{Tuple{Int, Int}, Int}()      # branches between each pair of buses
+    for br in branches
+        pair = minmax(buses(br)...)
+        circuits[pair] = get(circuits, pair, 0) + 1
+    end
+    area(bus) = PSY.get_name(PSY.get_area(bus))
+    hourly = line_ratio === nothing ? String[] : names(line_ratio)
+    kinds = ("rating", "interface", "hourly rating", "areas", "parallel")
+    reasons = Dict(r => 0 for r in kinds)
+    keep = Set{String}()
+    PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
+        for br in branches
+            name = PSY.get_name(br)
+            why = [PSY.get_rating(br) < 99000.0 || haskey(BRANCH_RATINGS, name) ? "rating" : "",
+                   name in in_interface ? "interface" : "",
+                   name in hourly ? "hourly rating" : "",
+                   area(PSY.get_arc(br).from) != area(PSY.get_arc(br).to) ? "areas" : "",
+                   circuits[minmax(buses(br)...)] > 1 ? "parallel" : ""]
+            filter!(!isempty, why)
+            isempty(why) && continue
+            push!(keep, name)
+            foreach(r -> reasons[r] += 1, why)
+        end
+    end
+    println("Monitored branches: $(length(keep)) of $(length(branches)) (" *
+            join(["$(r) $(reasons[r])" for r in kinds], ", ") * "; a branch can have several reasons)")
+    return keep
+end
+
+"""
+    check_monitored_branches(model, sys; line_ratio=nothing)
+
+Stop the run if the built DecisionModel `model` lacks the flow of a branch whose flow a constraint uses: a branch
+with a rating in the network data, in a TransmissionInterface, or with an hourly rating (`line_ratio`), as
+monitored_branch_set lists them. PowerSimulations 0.33.5 sums an interface's flow over the branches that the branch
+models' filter keeps and leaves out the others without a warning, and it builds no flow limit for a branch that the
+filter drops. A merged parallel circuit's flow, `<first circuit>double_circuit`, counts for each of its circuits.
+"""
+function check_monitored_branches(model, sys; line_ratio=nothing)
+    container = PSI.get_optimization_container(model)
+    built = Set{String}()
+    for T in (PSY.Line, PSY.Transformer2W)
+        PSI.has_container_key(container, PSI.PTDFBranchFlow, T) || continue
+        union!(built, axes(PSI.get_expression(container, PSI.PTDFBranchFlow(), T), 1))
+    end
+    merged = [chop(n; tail=length("double_circuit")) for n in built if endswith(n, "double_circuit")]
+    has_flow(name) = name in built || any(m -> name == m || startswith(name, m * "~"), merged)
+    needed = Set{String}()
+    for iface in PSY.get_components(PSY.TransmissionInterface, sys)
+        union!(needed, keys(PSY.get_direction_mapping(iface)))
+    end
+    union!(needed, keys(BRANCH_RATINGS))
+    line_ratio === nothing || union!(needed, names(line_ratio))
+    PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
+        for T in (PSY.Line, PSY.Transformer2W), br in PSY.get_components(T, sys)
+            PSY.get_rating(br) < 99000.0 && push!(needed, PSY.get_name(br))
+        end
+    end
+    # the branches of the system only: line_ratio can name branches not built without the external buses
+    all_branches = Set(PSY.get_name(br) for T in (PSY.Line, PSY.Transformer2W) for br in PSY.get_components(T, sys))
+    missing_flows = sort([b for b in needed if b in all_branches && !has_flow(b)])
+    isempty(missing_flows) ||
+        error("monitored_branches \"limited\" left out the flows of $(length(missing_flows)) branches that a " *
+              "constraint uses (a rating, an interface or an hourly rating): $(join(missing_flows, ", "))")
+    println("  The model has the flows of all $(length(intersect(needed, all_branches))) branches that a constraint " *
+            "uses; it builds $(length(built)) flows, one for each merged parallel circuit")
     return
 end
 

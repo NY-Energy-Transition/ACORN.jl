@@ -88,10 +88,74 @@ _fuel_mmbtu(heat_rate, no_load, mw) = heat_rate * mw + no_load * (mw > 1e-6)
 # none (every realized hour) without overlap_days; with it, the year's hours or the window's (FULL_SIMULATION.jl)
 const RESULTS_WINDOW = Ref{NamedTuple}(NamedTuple())
 
+# With monitored_branches "limited", PowerSimulations builds the flows of the monitored branches only
+# (monitored_branch_set in network_options.jl). FULL_SIMULATION.jl then sets this to (names, ptdf, base_power), with
+# `names` the other branches' names by flow table ("PTDFBranchFlow__Line" => [...]), and _read_long adds their flows
+# to those tables (_unmonitored_flows).
+const UNMONITORED_BRANCHES = Ref{Any}(nothing)
+
+# One realized result in long form, as _read_psi_long reads it. A branch flow table (PTDFBranchFlow__Line or
+# __Transformer2W) also has the flows of the unmonitored branches, if any, with its rows ordered by branch name as
+# PowerSimulations orders its branches, so that branch_flows.csv has its columns in the same order as with every
+# branch monitored.
+function _read_long(res, key)
+    df = _read_psi_long(res, key)
+    u = UNMONITORED_BRANCHES[]
+    (u === nothing || isempty(get(u.names, key, String[]))) && return df
+    extra = _unmonitored_flows(res, u.names[key], u.ptdf, u.base_power)
+    all_flows = df === nothing ? extra : vcat(df, extra)
+    return all_flows[sortperm(all_flows.name), :]       # a stable sort, which keeps each branch's hours in order
+end
+
+"""
+    _unmonitored_flows(res, branches, ptdf, base_power)
+
+The flows of `branches` (names), which the model did not build, in long form (DateTime, name, value; MW, positive from
+the from-bus to the to-bus). PowerSimulations builds a branch's flow (PTDFBranchFlow) as the sum over the buses of
+its PTDF row times the bus's ActivePowerBalance expression, the bus's net injection; this is the same sum over the
+stored injections (ActivePowerBalance__ACBus, in per unit of `base_power`).
+"""
+function _unmonitored_flows(res, branches, ptdf, base_power)
+    balance = _read_psi_long(res, "ActivePowerBalance__ACBus")
+    balance === nothing && error("the results have no ActivePowerBalance__ACBus, from which the flows of the " *
+                                 "unmonitored branches are computed")
+    wide = sort!(DataFrames.unstack(balance, :DateTime, :name, :value), :DateTime)
+    buses = names(wide, DataFrames.Not(:DateTime))
+    injection = Matrix{Float64}(wide[!, buses])                            # hours x buses
+    rows = [ptdf[b, parse(Int, n)] for b in branches, n in buses]          # branches x buses
+    flows = injection * transpose(rows) .* base_power                      # hours x branches
+    return DataFrame(DateTime=repeat(wide.DateTime; outer=length(branches)),
+                     name=repeat(branches; inner=nrow(wide)), value=vec(flows))
+end
+
+"""
+    check_unmonitored_flows(res, ptdf, base_power; tol=1e-6)
+
+Compute the flows of the monitored branches as `_unmonitored_flows` computes the others', and compare them with the
+flows the model built (PTDFBranchFlow), apart from merged parallel circuits, which have no PTDF row of their own.
+Prints the largest difference, warns if it is above `tol` MW, and returns it.
+"""
+function check_unmonitored_flows(res, ptdf, base_power; tol=1e-6)
+    built = vcat(filter(!isnothing, [_read_psi_long(res, "PTDFBranchFlow__Line"),
+                                     _read_psi_long(res, "PTDFBranchFlow__Transformer2W")])...)
+    built = filter(r -> !endswith(r.name, "double_circuit"), built)
+    names_built = unique(built.name)
+    computed = _unmonitored_flows(res, names_built, ptdf, base_power)
+    both = DataFrames.innerjoin(built, computed; on=[:DateTime, :name], makeunique=true)
+    nrow(both) == nrow(built) || error("the flows computed from the injections miss hours of the built flows")
+    gap = maximum(abs.(both.value .- both.value_1); init=0.0)
+    println("Unmonitored branch flows from the PTDF and the buses' injections: on the $(length(names_built)) " *
+            "monitored branches, the same computation is within $(round(gap; sigdigits=3)) MW of the built flows")
+    gap > tol && @warn "The flows computed from the PTDF differ from the model's by up to " *
+                       "$(round(gap; sigdigits=3)) MW on the monitored branches; the unmonitored branches' flows in " *
+                       "branch_flows.csv may be off by as much"
+    return gap
+end
+
 # One realized result (a variable, expression, auxiliary variable, parameter or dual) in long form (DateTime, name,
 # value), or nothing if the model did not produce it. A result indexed by time only (an interface slack) takes the
 # last part of its key, the interface's name.
-function _read_long(res, key)
+function _read_psi_long(res, key)
     if key in PSI.list_variable_names(res)
         df = PSI.read_realized_variable(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_expression_names(res)
@@ -138,7 +202,9 @@ end
 Write the network, shedding and CO2 outputs for the simulated hours (MW unless stated):
 - `branches.csv`: every Line and Transformer2W with its buses, zones/areas, static rating, whether it has an hourly
   rating, and hours at its limit;
-- `branch_flows.csv`: hourly flow on every branch, positive from its from-bus to its to-bus;
+- `branch_flows.csv`: hourly flow on every branch, positive from its from-bus to its to-bus; with monitored_branches
+  "limited", the flows of the branches the model did not build come from the PTDF and the buses' injections
+  (`_unmonitored_flows`);
 - `zone_flows.csv`: hourly net flow between each pair of zones/areas joined by a branch or, with neighbors "nodes", a
   link (NY zones and the ISONE, IESO, PJM_East and PJM_Rest areas), positive from the first-named to the second,
   summed over the branches and links between them;

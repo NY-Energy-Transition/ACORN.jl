@@ -466,6 +466,24 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   same starting state. `"always"`, `transmission_ratings: "dynamic"` and `price_duals: true` keep the branches' own
   limits: `"dynamic"` scales the rated lines' ratings by hour, and `price_duals` records the duals of the limit
   constraints.
+- `monitored_branches`: `"limited"` (default) or `"all"`. With `"limited"`, PowerSimulations builds flows only for the
+  monitored branches (`monitored_branch_set` in `src/network_options.jl`). These are the branches whose flows a
+  constraint other than a 99999 MW limit uses, the branches that join two zones or regions, and the circuits in parallel
+  with another. The first group is every branch with a rating in the network data, every branch of an interface (the
+  `BR_` interfaces, `IF_1` to `IF_14`, the corridors and the `Ties_` interfaces) and every branch with an hourly rating.
+  The other branches, unrated and within one zone or region, stay in the PTDF network and still carry flow; the option
+  relies on the PTDF network model, the only one ACORN builds. `branch_flows.csv` still has every branch: the
+  unmonitored branches' flows are computed from the PTDF and the buses' net injections, and the run applies the same
+  computation to the monitored branches, compares it with their built flows and warns if the two differ by more than
+  0.000001 MW. `results.nc` (`results_detail: "full"`) has the monitored branches' flows only. If the built model lacks
+  the flow of a branch that a constraint uses, the run stops after the build, before the first step. With no branch
+  limits (the default, in which the `BR_` interfaces hold the ratings), the solver gets the same model either way, and
+  `"limited"` saves only time outside the solver. In a 21-day test of the GenX least-cost run with `neighbors: "nodes"`
+  (Gurobi on one thread, every step solved from scratch), a step took 17.4 s instead of 21.9 s: 9.6 s instead of 13.9 s
+  outside the solver, and 7.8 s instead of 8.0 s in it. With branch limits, `"limited"` also leaves out the 99999 MW
+  limits of the unmonitored branches, which never bind, and with `price_duals` their duals, which would be 0. The model
+  is then smaller, so the solver can stop at a different solution than with `"all"`, both within `mip_gap` of the
+  optimum. `"all"` builds every branch's flow.
 - `price_duals`: `true` records balance, branch and interface duals, adds each zone's hourly LMP to `zonal.nc`, and
   writes `ptdf.csv` and `interface_branches.csv`; with `results_detail: "full"`, `scripts/nodal_prices.py` turns them
   into hourly nodal and zonal prices. Default `false`.
