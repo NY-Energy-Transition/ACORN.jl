@@ -216,6 +216,9 @@ df_ifmap    = CSV.read(joinpath(grid_dir, "interfaceflow_mapping.csv"), DataFram
 gen_dir = joinpath(ENV["RUN_DIR"], "config", "gen")
 df_thermal  = CSV.read(joinpath(gen_dir, "thermal_config.csv"), DataFrame)
 df_nuclear  = CSV.read(joinpath(gen_dir, "nuclear_config.csv"), DataFrame)
+nrow(df_nuclear) == 0 || ("COST_1" in names(df_nuclear) && !any(ismissing, df_nuclear.COST_1)) ||
+    error("$(joinpath(gen_dir, "nuclear_config.csv")) needs a COST_1 column with each unit's marginal cost in " *
+          "\$/MWh (genx-tools' build writes it from the GenX case)")
 df_hydro    = CSV.read(joinpath(gen_dir, "hydro_config.csv"),   DataFrame)
 df_storage  = CSV.read(joinpath(gen_dir, "storage_config.csv"), DataFrame)
 df_wind       = CSV.read(joinpath(gen_dir, "wind_config.csv"),      DataFrame)
@@ -528,7 +531,7 @@ println("Building nuclear generators...")
 for th in eachrow(df_nuclear)
     bus = first(get_components(x -> PSY.get_number(x) == th.bus_id, Bus, sys))
     op_cost = ThermalGenerationCost(;
-        variable=FuelCurve(; value_curve=LinearCurve(1.1), fuel_cost=1.0),
+        variable=FuelCurve(; value_curve=LinearCurve(Float64(th.COST_1)), fuel_cost=1.0),
         fixed=0.0, start_up=0.0, shut_down=0.0)
     _add_nuclear(sys, bus, name=th.Name, fuel=ThermalFuels.NUCLEAR, cost=op_cost,
                  pmin=th.Pmin, 
