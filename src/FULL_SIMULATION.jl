@@ -107,6 +107,8 @@ println("Processing year: $(sim_year)")
 # upstream sienna_ny's.
 transmission_ratings = get(config, "transmission_ratings", "static")
 tie_limits_mode      = get(config, "tie_limits", "static")
+neighbor_tie_caps    = get(config, "neighbor_tie_caps", "hourly")
+source_schedules     = get(config, "source_schedules", "none")
 internal_slack       = get(config, "internal_interface_slack", true)
 interface_penalty    = get(config, "interface_penalty", nothing)
 zonal_shedding       = get(config, "zonal_shedding", false)
@@ -134,6 +136,7 @@ hydro_energy_periods = get(config, "hydro_energy_periods", false)
 external_buses       = get(config, "external_buses", false)
 warm_start           = get(config, "warm_start", false)
 branch_flow_limits   = get(config, "branch_flow_limits", "auto")
+monitored_branches   = get(config, "monitored_branches", "limited")
 # "zonal": zonal.nc and unit_summary.csv (src/zonal_results.jl) with ACORN's CSV files; "full" also writes
 # PowerSimulations' own tables to results.nc
 results_detail       = get(config, "results_detail", "zonal")
@@ -150,12 +153,15 @@ storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
 storage_reservation isa Bool || error("storage_reservation must be true or false")
 warm_start isa Bool || error("warm_start must be true or false")
 branch_flow_limits in ("auto", "always") || error("branch_flow_limits must be \"auto\" or \"always\"")
+monitored_branches in ("limited", "all") || error("monitored_branches must be \"limited\" or \"all\"")
 hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
 external_buses isa Bool || error("external_buses must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
     @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
           "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
+neighbor_tie_caps in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\"")
+source_schedules in ("none", "fixed") || error("source_schedules must be \"none\" or \"fixed\"")
 results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
@@ -212,7 +218,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 3
+const RESULTS_SCHEMA_VERSION = 4
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -332,16 +338,28 @@ for (_, bus) in enumerate(eachrow(df_bus))
 end
 
 # Transmission lines and transformers
-br_name_list = Set()
-for (_, br) in enumerate(eachrow(df_branch))
+br_name_list = String[]
+for br in eachrow(df_branch)
+    name = string(br.from) * "-" * string(br.to)
+    push!(br_name_list, name in br_name_list ? name * "~2" : name)
+end
+br_rating = [br.rating_A != 0.0 ? br.rating_A : 99999.0 for br in eachrow(df_branch)]
+# With transmission_ratings "static", branch_flow_limits "auto" and price_duals false, one-branch interfaces,
+# BR_<branch>, limit the rated branches' flows to their ratings in the network data (branch_rating_interfaces in
+# network_options.jl; built with the other interfaces below, without slack), and the branches are built unrated. No
+# branch then needs flow limits (branch_formulation, below), and the rated branches' limits cost two rows per
+# interface and hour. Dynamic ratings scale the branches' own ratings, and price_duals reads the branch limits' duals,
+# so both keep them.
+rating_interfaces = transmission_ratings == "static" && branch_flow_limits == "auto" && !price_duals ?
+                    branch_rating_interfaces(df_branch, br_name_list) : []
+for (_, branches, _) in rating_interfaces, b in keys(branches)
+    BRANCH_RATINGS[b] = br_rating[findfirst(==(b), br_name_list)]
+end
+for (i, br) in enumerate(eachrow(df_branch))
     from_bus = first(get_components(x -> PSY.get_number(x) == br.from, Bus, sys))
     to_bus   = first(get_components(x -> PSY.get_number(x) == br.to,   Bus, sys))
-    name = string(br.from) * "-" * string(br.to)
-    if name in br_name_list
-        name = name * "~2"
-    end
-    push!(br_name_list, name)
-    rating = br.rating_A != 0.0 ? br.rating_A : 99999.0
+    name = br_name_list[i]
+    rating = haskey(BRANCH_RATINGS, name) ? 99999.0 : br_rating[i]
     if PSY.get_base_voltage(from_bus) == PSY.get_base_voltage(to_bus)
         _build_lines(sys; frombus=from_bus, tobus=to_bus, name=name, r=br.r, x=br.x, b=br.b, rating=rating)
     else
@@ -384,6 +402,12 @@ for idx = 1:nrow(df_iflim)
     _build_interface_flow(sys; name, rating_lb, rating_ub, ifdict)
     push!(built_interfaces, name)
 end
+for (name, ifdict, rating) in rating_interfaces
+    _build_interface_flow(sys; name, rating_lb=-rating, rating_ub=rating, ifdict)
+end
+isempty(rating_interfaces) ||
+    println("  Branch flows limited by $(length(rating_interfaces)) BR_ interfaces: " *
+            join(["$(name) ($(rating) MW)" for (name, _, rating) in rating_interfaces], ", "))
 
 # --- External interconnects (sources + corridor interface caps) ---
 df_ext = CSV.read(joinpath(grid_dir, "external_interconnects.csv"), DataFrame)
@@ -890,6 +914,7 @@ interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
 interface_bounds = Dict()
+schedules = nothing
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
     f_if = series_path(year_series, "interface_ratings")
@@ -903,13 +928,23 @@ if transmission_ratings == "dynamic"
         @warn "No $(f_line): line ratings stay static"
     end
 end
+if source_schedules == "fixed"
+    println("Attaching Source schedules...")
+    schedules = attach_source_schedules!(sys, read_hourly_csv(year_series, "tie_schedule"),
+                                         series_path(year_series, "tie_schedule"), source_static)
+end
 if tie_limits_mode == "hourly"
     println("Attaching hourly tie limits...")
     f_tie = series_path(year_series, "tie_limits")
     tie_caps = read_hourly_csv(year_series, "tie_limits")
     attach_tie_limits!(sys, tie_caps, f_tie, source_static)
-    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links
-    neighbor_nodes && (interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty))
+    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links,
+    # unless neighbor_tie_caps is "static"; the HQ Sources keep their hourly caps either way
+    if neighbor_nodes && neighbor_tie_caps == "hourly"
+        interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty)
+    elseif neighbor_nodes
+        println("  neighbor_tie_caps \"static\": no Ties_* interfaces built")
+    end
 end
 PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 
@@ -993,16 +1028,36 @@ mark_stage!("system")
 # A branch with no rating in the network data gets 99999 MW (above), which never binds. Its flow limits are still two
 # rows per branch and hour, each over every bus's injection, and together they hold most of the model's nonzeros and
 # slow the solve (linear steps 3 to 5 times with HiGHS). With branch_flow_limits "auto", the branches have no flow
-# limits when none has a rating in the network data, transmission_ratings is "static" and price_duals is false.
-# StaticBranchUnbounded still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results
-# store.
+# limits when transmission_ratings is "static" and price_duals is false; the BR_ interfaces (above) then limit the
+# rated branches' flows to the ratings in the network data, and no branch is built with one. StaticBranchUnbounded
+# still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results store.
 rated_branches = PSY.with_units_base(sys, UnitSystem.NATURAL_UNITS) do
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Line, sys)) +
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Transformer2W, sys))
 end
 branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || transmission_ratings == "dynamic" ||
                      price_duals ? StaticBranch : StaticBranchUnbounded
-println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating in the network data)")
+println("Branches: $(nameof(branch_formulation)) ($(rated_branches) built with a rating; " *
+        "$(length(BRANCH_RATINGS)) whose flows BR_ interfaces limit)")
+# monitored_branches "limited": PowerSimulations builds flows, and flow limits where the branches have them, only for
+# the branches of monitored_branch_set (network_options.jl), and _unmonitored_flows (post_process.jl) computes the
+# others' flows for the outputs. With no branch limits (StaticBranchUnbounded), the solver gets the same model as with
+# "all".
+branch_attributes = Dict{String, Any}()
+monitored = Set(PSY.get_name(b) for T in (Line, Transformer2W) for b in get_components(T, sys))
+if monitored_branches == "limited"
+    monitored = monitored_branch_set(sys; line_ratio=line_ratio)
+    branch_attributes["filter_function"] = let keep = monitored
+        x -> PSY.get_name(x) in keep
+    end
+    UNMONITORED_BRANCHES[] = (
+        names=Dict("PTDFBranchFlow__$(nameof(T))" => sort([PSY.get_name(b) for b in get_components(T, sys)
+                                                            if !(PSY.get_name(b) in monitored)])
+                   for T in (Line, Transformer2W)),
+        ptdf=ptdf, base_power=base_power)
+else
+    println("Monitored branches: all $(length(monitored))")
+end
 
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
@@ -1016,8 +1071,9 @@ set_device_model!(template_uc, DeviceModel(PSY.Source, ImportExportSourceModel;
 set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
 set_device_model!(template_uc, DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves;
                                            attributes=Dict{String, Any}("reservation" => storage_reservation)))
-set_device_model!(template_uc, DeviceModel(Transformer2W, branch_formulation; duals=branch_duals))
-set_device_model!(template_uc, DeviceModel(Line, branch_formulation; duals=branch_duals))
+set_device_model!(template_uc, DeviceModel(Transformer2W, branch_formulation; duals=branch_duals,
+                                           attributes=branch_attributes))
+set_device_model!(template_uc, DeviceModel(Line, branch_formulation; duals=branch_duals, attributes=branch_attributes))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
@@ -1094,6 +1150,8 @@ println("Building simulation for year $(sim_year) ($(steps) steps from $(window_
 build_status = nothing
 build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
+monitored_branches == "limited" &&
+    check_monitored_branches(PSI.get_simulation_model(models, :UC), sys; line_ratio=line_ratio)
 mark_stage!("build")
 println("Executing simulation...")
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
@@ -1112,6 +1170,7 @@ set_system!(results_uc, sys)
 
 results_path = joinpath(results.path, "results")
 mkpath(results_path)
+monitored_branches == "limited" && check_unmonitored_flows(results_uc, ptdf, base_power)
 
 file_attrib = ["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year]
 if results_detail == "full"
@@ -1131,7 +1190,7 @@ println("Total simulation objective value: $(round(total_objective; digits=2))")
 export_network_flows(results_uc, sys, results_path;
     interface_ratio=interface_ratio, line_ratio=line_ratio, tie_caps=tie_caps, tie_static=source_static,
     shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions,
-    interface_bounds=interface_bounds)
+    interface_bounds=interface_bounds, schedules=schedules)
 # A failure in the neighbors' outputs is logged rather than stopping the run before its other outputs.
 if neighbors !== nothing
     try
@@ -1178,6 +1237,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                     Dict(region => Dict(r.unit => r.floor for r in eachrow(floored) if r.region == region)
                          for region in unique(floored.region)),
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
+                          "neighbor_tie_caps" => neighbor_tie_caps, "source_schedules" => source_schedules,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
@@ -1192,6 +1252,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "external_buses" => build_external,
                           "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
                           "branch_formulation" => string(nameof(branch_formulation)),
+                          "branch_rating_interfaces" => length(rating_interfaces),
+                          "monitored_branches" => monitored_branches, "monitored_branch_count" => length(monitored),
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),

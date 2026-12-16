@@ -88,10 +88,74 @@ _fuel_mmbtu(heat_rate, no_load, mw) = heat_rate * mw + no_load * (mw > 1e-6)
 # none (every realized hour) without overlap_days; with it, the year's hours or the window's (FULL_SIMULATION.jl)
 const RESULTS_WINDOW = Ref{NamedTuple}(NamedTuple())
 
+# With monitored_branches "limited", PowerSimulations builds the flows of the monitored branches only
+# (monitored_branch_set in network_options.jl). FULL_SIMULATION.jl then sets this to (names, ptdf, base_power), with
+# `names` the other branches' names by flow table ("PTDFBranchFlow__Line" => [...]), and _read_long adds their flows
+# to those tables (_unmonitored_flows).
+const UNMONITORED_BRANCHES = Ref{Any}(nothing)
+
+# One realized result in long form, as _read_psi_long reads it. A branch flow table (PTDFBranchFlow__Line or
+# __Transformer2W) also has the flows of the unmonitored branches, if any, with its rows ordered by branch name as
+# PowerSimulations orders its branches, so that branch_flows.csv has its columns in the same order as with every
+# branch monitored.
+function _read_long(res, key)
+    df = _read_psi_long(res, key)
+    u = UNMONITORED_BRANCHES[]
+    (u === nothing || isempty(get(u.names, key, String[]))) && return df
+    extra = _unmonitored_flows(res, u.names[key], u.ptdf, u.base_power)
+    all_flows = df === nothing ? extra : vcat(df, extra)
+    return all_flows[sortperm(all_flows.name), :]       # a stable sort, which keeps each branch's hours in order
+end
+
+"""
+    _unmonitored_flows(res, branches, ptdf, base_power)
+
+The flows of `branches` (names), which the model did not build, in long form (DateTime, name, value; MW, positive from
+the from-bus to the to-bus). PowerSimulations builds a branch's flow (PTDFBranchFlow) as the sum over the buses of
+its PTDF row times the bus's ActivePowerBalance expression, the bus's net injection; this is the same sum over the
+stored injections (ActivePowerBalance__ACBus, in per unit of `base_power`).
+"""
+function _unmonitored_flows(res, branches, ptdf, base_power)
+    balance = _read_psi_long(res, "ActivePowerBalance__ACBus")
+    balance === nothing && error("the results have no ActivePowerBalance__ACBus, from which the flows of the " *
+                                 "unmonitored branches are computed")
+    wide = sort!(DataFrames.unstack(balance, :DateTime, :name, :value), :DateTime)
+    buses = names(wide, DataFrames.Not(:DateTime))
+    injection = Matrix{Float64}(wide[!, buses])                            # hours x buses
+    rows = [ptdf[b, parse(Int, n)] for b in branches, n in buses]          # branches x buses
+    flows = injection * transpose(rows) .* base_power                      # hours x branches
+    return DataFrame(DateTime=repeat(wide.DateTime; outer=length(branches)),
+                     name=repeat(branches; inner=nrow(wide)), value=vec(flows))
+end
+
+"""
+    check_unmonitored_flows(res, ptdf, base_power; tol=1e-6)
+
+Compute the flows of the monitored branches as `_unmonitored_flows` computes the others', and compare them with the
+flows the model built (PTDFBranchFlow), apart from merged parallel circuits, which have no PTDF row of their own.
+Prints the largest difference, warns if it is above `tol` MW, and returns it.
+"""
+function check_unmonitored_flows(res, ptdf, base_power; tol=1e-6)
+    built = vcat(filter(!isnothing, [_read_psi_long(res, "PTDFBranchFlow__Line"),
+                                     _read_psi_long(res, "PTDFBranchFlow__Transformer2W")])...)
+    built = filter(r -> !endswith(r.name, "double_circuit"), built)
+    names_built = unique(built.name)
+    computed = _unmonitored_flows(res, names_built, ptdf, base_power)
+    both = DataFrames.innerjoin(built, computed; on=[:DateTime, :name], makeunique=true)
+    nrow(both) == nrow(built) || error("the flows computed from the injections miss hours of the built flows")
+    gap = maximum(abs.(both.value .- both.value_1); init=0.0)
+    println("Unmonitored branch flows from the PTDF and the buses' injections: on the $(length(names_built)) " *
+            "monitored branches, the same computation is within $(round(gap; sigdigits=3)) MW of the built flows")
+    gap > tol && @warn "The flows computed from the PTDF differ from the model's by up to " *
+                       "$(round(gap; sigdigits=3)) MW on the monitored branches; the unmonitored branches' flows in " *
+                       "branch_flows.csv may be off by as much"
+    return gap
+end
+
 # One realized result (a variable, expression, auxiliary variable, parameter or dual) in long form (DateTime, name,
 # value), or nothing if the model did not produce it. A result indexed by time only (an interface slack) takes the
 # last part of its key, the interface's name.
-function _read_long(res, key)
+function _read_psi_long(res, key)
     if key in PSI.list_variable_names(res)
         df = PSI.read_realized_variable(res, key; RESULTS_WINDOW[]...)
     elseif key in PSI.list_expression_names(res)
@@ -138,15 +202,19 @@ end
 Write the network, shedding and CO2 outputs for the simulated hours (MW unless stated):
 - `branches.csv`: every Line and Transformer2W with its buses, zones/areas, static rating, whether it has an hourly
   rating, and hours at its limit;
-- `branch_flows.csv`: hourly flow on every branch, positive from its from-bus to its to-bus;
+- `branch_flows.csv`: hourly flow on every branch, positive from its from-bus to its to-bus; with monitored_branches
+  "limited", the flows of the branches the model did not build come from the PTDF and the buses' injections
+  (`_unmonitored_flows`);
 - `zone_flows.csv`: hourly net flow between each pair of zones/areas joined by a branch or, with neighbors "nodes", a
   link (NY zones and the ISONE, IESO, PJM_East and PJM_Rest areas), positive from the first-named to the second,
   summed over the branches and links between them;
-- `ties.csv`: hourly import and export per Source with its zone and caps;
-- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
-  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps; with the external
-  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the directed sum of the interface's branch
-  flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below lb_mw;
+- `ties.csv`: hourly import and export per Source with its zone and caps (for a Source with a schedule, the
+  schedule's import and export);
+- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes", tie_limits
+  "hourly" and neighbor_tie_caps "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their
+  hourly caps; with the external buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the
+  directed sum of the interface's branch flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below
+  lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM_East, PJM_Rest, IESO), and the PTDF reference-bus slack (unserved:
   SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -161,11 +229,12 @@ caps), `tie_static` (source, import_mw, export_mw: the caps ties.csv shows when 
 (from add_shed_units!), `load_zones` (NY zones with load), `thermal_units` (unit, zone, fuel, heat_rate, no_load;
 MMBtu/MWh and MMBtu/h), `neighbor_regions` (with neighbors "nodes", the regions with load at external buses),
 `interface_bounds` (name => (lb, ub), hourly MW limits of the interfaces whose limits are not their static limits times
-`interface_ratio`, from add_tie_caps!).
+`interface_ratio`, from add_tie_caps!), `schedules` (hourly MW schedules of the scheduled Sources, one column each,
+from attach_source_schedules!).
 """
 function export_network_flows(res, sys, path; interface_ratio=nothing, line_ratio=nothing, tie_caps=nothing,
                               tie_static=nothing, shed_units=nothing, load_zones=String[], thermal_units=nothing,
-                              neighbor_regions=String[], interface_bounds=Dict())
+                              neighbor_regions=String[], interface_bounds=Dict(), schedules=nothing)
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     zone_of_bus = Dict(PSY.get_number(b) => PSY.get_name(PSY.get_area(b)) for b in PSY.get_components(PSY.ACBus, sys))
 
@@ -184,7 +253,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         name = PSY.get_name(br)
         arc = PSY.get_arc(br)
         f, t = PSY.get_number(arc.from), PSY.get_number(arc.to)
-        rating = PSY.get_rating(br)
+        # a branch whose flow a BR_ interface limits is built unrated (branch_rating_interfaces)
+        rating = get(BRANCH_RATINGS, name, PSY.get_rating(br))
         unlimited = rating >= 99998.0
         hourly = line_ratio !== nothing && name in names(line_ratio)
         at_limit = 0
@@ -241,14 +311,13 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         ties.bus = [PSY.get_number(PSY.get_bus(src[s])) for s in ties.source]
         ties.zone = [zone_of_bus[b] for b in ties.bus]
         h = _hour_index.(ties.DateTime)
-        if tie_caps === nothing
-            st = Dict(r.source => r for r in eachrow(tie_static))
-            ties.import_cap_mw = [st[s].import_mw for s in ties.source]
-            ties.export_cap_mw = [st[s].export_mw for s in ties.source]
-        else
-            ties.import_cap_mw = [tie_caps[i, "$(s)_import"] for (i, s) in zip(h, ties.source)]
-            ties.export_cap_mw = [tie_caps[i, "$(s)_export"] for (i, s) in zip(h, ties.source)]
-        end
+        st = Dict(r.source => r for r in eachrow(tie_static))
+        scheduled(s) = schedules !== nothing && s in names(schedules)
+        cap(i, s, dir) = scheduled(s) ? max((dir == "import" ? 1 : -1) * Float64(schedules[i, s]), 0.0) :
+                         tie_caps === nothing ? Float64(getproperty(st[s], Symbol("$(dir)_mw"))) :
+                         Float64(tie_caps[i, "$(s)_$(dir)"])
+        ties.import_cap_mw = [cap(i, s, "import") for (i, s) in zip(h, ties.source)]
+        ties.export_cap_mw = [cap(i, s, "export") for (i, s) in zip(h, ties.source)]
         sort!(ties, [:source, :DateTime])
         CSV.write(joinpath(path, "ties.csv"), ties[!, [:DateTime, :source, :bus, :zone, :import_mw, :export_mw,
                                                        :import_cap_mw, :export_cap_mw]])
@@ -280,6 +349,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         # PowerSimulations' InterfaceTotalFlow adds the up slack to the branch flows and subtracts the down slack
         # (PowerSimulations 0.33.5, services_models/transmission_interface.jl); flow_mw is the branch flows alone
         ifl.flow_mw .= ifl.flow_mw .- ifl.slack_up_mw .+ ifl.slack_down_mw
+        # "branch" for a BR_<branch> interface, which limits one branch's flow to its rating; "interface" for the others
+        ifl.kind = [is_branch_rating(n) ? "branch" : "interface" for n in ifl.interface]
         sort!(ifl, [:interface, :DateTime])
         CSV.write(joinpath(path, "interfaces.csv"), ifl)
     end

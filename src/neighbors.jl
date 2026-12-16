@@ -339,7 +339,9 @@ function _neighbor_ties(sys, regions)
         (fa in regions) == (ta in regions) && continue
         from_ext = fa in regions
         ext, ny = from_ext ? (arc.from, arc.to) : (arc.to, arc.from)
-        rating = T === PSY.TwoTerminalGenericHVDCLine ? PSY.get_active_power_limits_from(br).max : PSY.get_rating(br)
+        # A rated branch's rating is on its BR_ interface (BRANCH_RATINGS); the branch itself carries 99999 MW
+        rating = T === PSY.TwoTerminalGenericHVDCLine ? PSY.get_active_power_limits_from(br).max :
+                 get(BRANCH_RATINGS, PSY.get_name(br), PSY.get_rating(br))
         push!(rows, (PSY.get_name(br), kind, from_ext ? fa : ta, PSY.get_number(ext), PSY.get_number(ny),
                      from_ext ? 1.0 : -1.0, rating >= 99998.0 ? missing : rating))
     end
