@@ -1,0 +1,29 @@
+# neighbor_merge_test.toml's two runs with Gurobi's LPWarmStart at 0 (no warm start, so every step is presolved) and
+# at 2 (presolve, then the warm start), against the default 1, which skips presolve when a step starts from the
+# previous step's basis. Needs runs/lc_merged and its series (see neighbor_merge_test.toml).
+# Expand with:  python batch/manifest.py batch/examples/warm_start_test.toml
+# (warm_start_test.csv beside this file is its manifest)
+name = "warm_start_test"
+years = [2012]
+climates = ["historical"]
+solver = "site"
+series = ["time_series/{climate}/shared", "time_series/{climate}/runs/lc", "time_series/{climate}/ties",
+          "time_series/{climate}/neighbors"]
+# steps 91 to 111 are 1-21 April
+options = { neighbors = "nodes", overlap_days = 7, start_step = 91, max_steps = 21, solver_log = true }
+
+[[runs]]
+name = "lc"
+
+[[runs]]
+name = "lc_merged"
+series = ["time_series/{climate}/shared", "time_series/{climate}/runs/lc", "time_series/{climate}/ties",
+          "time_series/{climate}/neighbors", "time_series/{climate}/neighbors_merged"]
+
+[[variants]]
+name = "lpws0"
+options = { solver_options = { LPWarmStart = 0 } }
+
+[[variants]]
+name = "lpws2"
+options = { solver_options = { LPWarmStart = 2 } }
