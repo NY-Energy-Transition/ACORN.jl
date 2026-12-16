@@ -61,7 +61,7 @@ end
                  neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
 
 One row per unit that the model dispatches, from the tables that build them (config/gen and, with neighbors "nodes",
-`neighbor_units` from build_neighbors! and config/neighbors/thermal_config.csv and renewable_config.csv): `unit`,
+`neighbor_units` and `neighbor_renewable` from build_neighbors! and config/neighbors/thermal_config.csv): `unit`,
 `type` (GENERATION_TYPES or STORAGE_TYPES), `zone` (a New York zone or a neighbor region), `bus`, `capacity_mw` (Pmax,
 or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherwise ""), `heat_rate` (MMBtu/MWh) and
 `no_load` (MMBtu/h). A wind unit's type comes from wind_type. Fuel is counted for New York's thermal and hydrogen
