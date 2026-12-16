@@ -168,7 +168,9 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
   and burn no fuel in the model.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
-  output above 0.000001 MW.
+  output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
+  `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective does: the heat rate at
+  full output times output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
   (`ProductionCostExpression`): the fuel cost of fuel-burning units and the variable cost of the others.
 - `storage_cost_usd` (time, zone, storage_type; $): storage's discharge times `storage_discharge_cost`. This is
