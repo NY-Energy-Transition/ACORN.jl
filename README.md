@@ -225,6 +225,10 @@ Run the simulation from the repository root:
 `run_simulation.sh` calls `src/FULL_SIMULATION.jl` once for each year in `sim_years`. The script reads
 `runs/<RUN_NAME>/simulation.json`; to use another file, pass its path: `./run_simulation.sh <simulation.json>`.
 
+The repository is also the Julia package `ACORN`, which for now runs the same script: with the environment variables
+of `config.env` set, `julia --project=. scripts/run_year.jl <simulation.json> <year>` runs one year, as
+`ACORN.run_script(<simulation.json>, <year>)` does from Julia. `docs/package.md` describes the plan for the package.
+
 The model can also run in parallel, one year per job. `run_simulation_parallel.sh` takes the path to `simulation.json`
 (`""` for the run's own) and the number of jobs, and runs the jobs with GNU parallel. To run 4 years in parallel:
 
