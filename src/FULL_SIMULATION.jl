@@ -176,7 +176,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 3
+const RESULTS_SCHEMA_VERSION = 4
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -296,16 +296,27 @@ for (_, bus) in enumerate(eachrow(df_bus))
 end
 
 # Transmission lines and transformers
-br_name_list = Set()
-for (_, br) in enumerate(eachrow(df_branch))
+br_name_list = String[]
+for br in eachrow(df_branch)
+    name = string(br.from) * "-" * string(br.to)
+    push!(br_name_list, name in br_name_list ? name * "~2" : name)
+end
+br_rating = [br.rating_A != 0.0 ? br.rating_A : 99999.0 for br in eachrow(df_branch)]
+# With transmission_ratings "static", branch_flow_limits "auto" and price_duals false, the branches' ratings in the
+# network data are held by one-branch interfaces, BR_<branch> (branch_rating_interfaces in network_options.jl; built
+# with the other interfaces below, without slack), and the branches are built unrated. No branch then needs flow
+# limits (branch_formulation, below), and the rated branches' limits cost two rows per interface and hour. Dynamic
+# ratings scale the branches' own ratings, and price_duals reads the branch limits' duals, so both keep them.
+rating_interfaces = transmission_ratings == "static" && branch_flow_limits == "auto" && !price_duals ?
+                    branch_rating_interfaces(df_branch, br_name_list) : []
+for (_, branches, _) in rating_interfaces, b in keys(branches)
+    BRANCH_RATINGS[b] = br_rating[findfirst(==(b), br_name_list)]
+end
+for (i, br) in enumerate(eachrow(df_branch))
     from_bus = first(get_components(x -> PSY.get_number(x) == br.from, Bus, sys))
     to_bus   = first(get_components(x -> PSY.get_number(x) == br.to,   Bus, sys))
-    name = string(br.from) * "-" * string(br.to)
-    if name in br_name_list
-        name = name * "~2"
-    end
-    push!(br_name_list, name)
-    rating = br.rating_A != 0.0 ? br.rating_A : 99999.0
+    name = br_name_list[i]
+    rating = haskey(BRANCH_RATINGS, name) ? 99999.0 : br_rating[i]
     if PSY.get_base_voltage(from_bus) == PSY.get_base_voltage(to_bus)
         _build_lines(sys; frombus=from_bus, tobus=to_bus, name=name, r=br.r, x=br.x, b=br.b, rating=rating)
     else
@@ -348,6 +359,12 @@ for idx = 1:nrow(df_iflim)
     _build_interface_flow(sys; name, rating_lb, rating_ub, ifdict)
     push!(built_interfaces, name)
 end
+for (name, ifdict, rating) in rating_interfaces
+    _build_interface_flow(sys; name, rating_lb=-rating, rating_ub=rating, ifdict)
+end
+isempty(rating_interfaces) ||
+    println("  Branch ratings held by $(length(rating_interfaces)) interfaces: " *
+            join(["$(name) ($(rating) MW)" for (name, _, rating) in rating_interfaces], ", "))
 
 # --- External interconnects (sources + corridor interface caps) ---
 df_ext = CSV.read(joinpath(grid_dir, "external_interconnects.csv"), DataFrame)
@@ -927,16 +944,17 @@ mark_stage!("system")
 # A branch with no rating in the network data gets 99999 MW (above), which never binds. Its flow limits are still two
 # rows per branch and hour, each over every bus's injection, and together they hold most of the model's nonzeros and
 # slow the solve (linear steps 3 to 5 times with HiGHS). With branch_flow_limits "auto", the branches have no flow
-# limits when none has a rating in the network data, transmission_ratings is "static" and price_duals is false.
-# StaticBranchUnbounded still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results
-# store.
+# limits when transmission_ratings is "static" and price_duals is false; the BR_ interfaces (above) then limit the
+# rated branches' flows to the ratings in the network data, and no branch is built with one. StaticBranchUnbounded
+# still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results store.
 rated_branches = PSY.with_units_base(sys, UnitSystem.NATURAL_UNITS) do
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Line, sys)) +
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Transformer2W, sys))
 end
 branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || transmission_ratings == "dynamic" ||
                      price_duals ? StaticBranch : StaticBranchUnbounded
-println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating in the network data)")
+println("Branches: $(nameof(branch_formulation)) ($(rated_branches) built with a rating; " *
+        "$(length(BRANCH_RATINGS)) whose flows BR_ interfaces limit)")
 
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
@@ -1118,6 +1136,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "external_buses" => build_external,
                           "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
                           "branch_formulation" => string(nameof(branch_formulation)),
+                          "branch_rating_interfaces" => length(rating_interfaces),
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
