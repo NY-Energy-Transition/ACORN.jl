@@ -1,15 +1,18 @@
 """Write a copy of a run with its neighbor units merged at each bus, to time the merged units against the original.
 
-Usage: python3 scripts/merge_neighbor_units.py <data root> <run> <new run> <series folder> <new series folder> <year>...
+Usage: python3 scripts/merge_neighbor_units.py [--exact] <data root> <run> <new run> <series folder>
+                                               <new series folder> <year>...
 
 runs/<new run>/ is a copy of runs/<run>/ whose config/neighbors/ tables hold, at each bus:
   thermal    one unit per fuel and unit type, with a gas steam turbine counted as a combustion turbine: Pmax, Pmin and
-             the ramp columns summed, the heat-rate columns and COST_1 weighted by Pmax
+             the ramp columns summed, the heat-rate columns and COST_1 weighted by Pmax. With --exact, one unit per
+             fuel, fuel_price_column, HeatRateLM_1, HeatRateLM_0 and COST_1 instead, so that the merged units cost
+             what their members did and the dispatch is unchanged
   wind       one unit (onshore and offshore together) and solar one unit (utility and distributed PV together): Pmax
              summed and the capacity factor weighted by Pmax
 Every merged unit keeps its largest member's other columns (its UnitType or technology, used to report it).
   hydro      one unit, merged the same way
-  storage    one unit: EndCap and EndEnergyCap summed
+  storage    one unit: EndCap and EndEnergyCap summed (with --exact, storage is not merged)
 <new series folder> gets neighbor_wind_<year>.csv, neighbor_solar_<year>.csv and neighbor_hydro_<year>.csv with the
 merged units' capacity factors, from the files in <series folder>. Both folders are relative to the data root. List
 the new series folder after the original in a batch spec's series (batch/examples/neighbor_merge_test.toml), so that
@@ -94,6 +97,9 @@ def merge_series(src, dst, members):
 
 
 def main(argv):
+    exact = bool(argv) and argv[0] == "--exact"
+    if exact:
+        argv = argv[1:]
     if len(argv) < 6:
         sys.exit(__doc__)
     root, run, new_run, series_in, series_out = Path(argv[0]), argv[1], argv[2], argv[3], argv[4]
@@ -104,15 +110,20 @@ def main(argv):
     shutil.copytree(src, dst)
     nb = dst / "config" / "neighbors"
 
-    # thermal: one unit per bus, fuel and unit type
+    # thermal: one unit per bus, fuel and unit type, or with --exact per bus, fuel and cost
     fields, th = read(nb / "thermal_config.csv")
     for r in th:
         if r["FuelType"] == "Natural Gas" and r["UnitType"] == "Steam Turbine":
             r["UnitType"] = "Combustion Turbine"
     weighted = [c for c in fields if c.startswith("HeatRate") or c in ("heat_rate", "COST_1")]
 
-    def key(r):
-        return r["region"], int(r["bus_id"]), r["FuelType"], r["UnitType"]
+    if exact:
+        def key(r):
+            return (r["region"], int(r["bus_id"]), r["FuelType"], r["fuel_price_column"],
+                    *(float(r[c]) for c in ("HeatRateLM_1", "HeatRateLM_0", "COST_1")))
+    else:
+        def key(r):
+            return r["region"], int(r["bus_id"]), r["FuelType"], r["UnitType"]
 
     for k, g in _by(th, key).items():
         if len({r["fuel_price_column"] for r in g}) > 1:
@@ -121,6 +132,14 @@ def main(argv):
                   lambda k: "_".join(p for p in (k[0], label(FUEL_LABEL, k[2]), label(TYPE_LABEL, k[3]), str(k[1]))
                                      if p),
                   "Pmax", summed=SUMMED, weighted=weighted)
+    if exact:
+        # named by the largest member's unit type and the heat rate, e.g. PJM_Rest_gas_cc_hr6p4_132
+        for r in th:
+            hr = format(float(r["HeatRateLM_1"]), "g").replace(".", "p")
+            r["Name"] = "_".join(p for p in (r["region"], label(FUEL_LABEL, r["FuelType"]),
+                                             label(TYPE_LABEL, r["UnitType"]), "hr" + hr, r["bus_id"]) if p)
+        if len({r["Name"] for r in th}) < len(th):
+            sys.exit("merged thermal units share a name")
     write(nb / "thermal_config.csv", fields, th)
 
     # wind and solar: one unit of each per bus
@@ -138,7 +157,7 @@ def main(argv):
     write(nb / "hydro_config.csv", fields, hy)
 
     # storage: one unit per bus
-    if (nb / "storage_config.csv").exists():
+    if not exact and (nb / "storage_config.csv").exists():
         fields, st = read(nb / "storage_config.csv")
         st, _ = merge(st, lambda r: (r["region"], int(r["bus_id"])), lambda k: f"{k[0]}_storage_{k[1]}", "EndCap",
                       summed={"EndCap", "EndEnergyCap"})
