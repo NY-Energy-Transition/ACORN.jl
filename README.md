@@ -69,7 +69,11 @@ the repository.
   `Data/fuelPriceWeekly_2019.csv` with each natural gas column and the coal column set to one price for all 53 weeks
   (3.5695 to 4.3897 $/MMBtu for natural gas, by zone group, and 2.2 for coal), whose source is not documented.
   `src/parsing_utils.jl` assigns the columns to zones and fuels as nygrid2sienna does. The hydrogen units' fuel price
-  and heat rate are columns of `config/gen/hydrogen_config.csv`.
+  and heat rate are columns of `config/gen/hydrogen_config.csv`. Each nuclear unit's marginal cost, in $/MWh, is the
+  `COST_1` column of `config/gen/nuclear_config.csv`, and a run stops if the column is missing or a unit has no value.
+  In `test_run` it is the cost of GenX's nuclear resources in the inputs_p3 Current Policy case: the uranium price
+  (0.82 $/MMBtu) times the heat rate (10.45 MMBtu/MWh), plus variable O&M (2.47 $/MWh for the existing units, 2.86 $/MWh
+  for new ones), about 11.04 $/MWh for the existing units and 11.43 $/MWh for the new ones.
 - Weather-dependent transmission ratings need hourly weather from the TGW simulations, which
   `preprocessing/make_ratings.py` reads from the directory given as `--source-arg root=<TGW directory>` (one folder
   per experiment, such as `historical_1980_2019`). The climate scenario names (`historical`, `rcp45cooler`, ...) are
