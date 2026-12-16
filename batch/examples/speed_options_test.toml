@@ -1,0 +1,61 @@
+# Times experiment-speed's options monitored_branches and in_memory_store, Gurobi's LPWarmStart (through
+# solver_options) and HiGHS on the least-cost run with neighbors "nodes" and its neighbor units merged at each bus, over
+# 1-21 April 2012 after 7 days of warm-up, with the solver's log. runs/lc_merged and the merged series come from
+# scripts/merge_neighbor_units.py (see neighbor_merge_test.toml). step_trace.csv splits each step into
+# PowerSimulations' Update, Solve and Update State sections; simulation.log ends with their totals.
+# Each step after the first changes the model PowerSimulations solved before, and Gurobi then starts from the previous
+# basis and, with LPWarmStart 1 (its default), does not presolve; LPWarmStart 0 ignores the basis and 2 presolves with
+# it. The LPWarmStart variants need Gurobi, so the batch names it rather than the site's solver. Every variant holds
+# the branches' ratings in BR_ interfaces, so no branch has flow limits; "limited" also leaves out the flows of the
+# branches that nothing needs (monitored_branch_set).
+# speed_options_lc_test.toml runs the "limited" variants on the run without merged neighbor units.
+# Expand with:  python batch/manifest.py batch/examples/speed_options_test.toml
+# (speed_options_test.csv beside this file is its manifest)
+name = "speed_options_test"
+years = [2012]
+climates = ["historical"]
+solver = "gurobi"
+# steps 91 to 111 are 1-21 April
+options = { neighbors = "nodes", overlap_days = 7, start_step = 91, max_steps = 21, solver_log = true }
+
+[[runs]]
+name = "lc_merged"
+# the merged units' capacity factors replace the original neighbor_{wind,solar,hydro}_<year>.csv
+series = ["time_series/{climate}/shared", "time_series/{climate}/runs/lc", "time_series/{climate}/ties",
+          "time_series/{climate}/neighbors", "time_series/{climate}/neighbors_merged"]
+
+[[variants]]
+name = "base"
+
+[[variants]]
+name = "warm_start_0"
+options = { solver_options = { LPWarmStart = 0 } }
+
+[[variants]]
+name = "warm_start_2"
+options = { solver_options = { LPWarmStart = 2 } }
+
+[[variants]]
+name = "limited"
+options = { monitored_branches = "limited" }
+
+[[variants]]
+name = "limited_warm_start_0"
+options = { monitored_branches = "limited", solver_options = { LPWarmStart = 0 } }
+
+[[variants]]
+name = "limited_warm_start_2"
+options = { monitored_branches = "limited", solver_options = { LPWarmStart = 2 } }
+
+[[variants]]
+name = "highs"
+solver = "highs"
+
+# the non-solver time: the HDF5 store's writes, and the PTDF flows' evaluation that "limited" cuts
+[[variants]]
+name = "in_memory"
+options = { in_memory_store = true }
+
+[[variants]]
+name = "in_memory_limited"
+options = { in_memory_store = true, monitored_branches = "limited" }

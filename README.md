@@ -22,7 +22,8 @@ runs (`batch/`) and for analysis (`scripts/`), and the load model as a git submo
 > merged at each bus, and `batch/examples/neighbor_merge_test.toml` times it against the original.
 > On the branch experiment-speed, `step_trace.csv` has three more columns, the step's seconds in PowerSimulations'
 > timer sections: `update_seconds`, `solve_seconds` (the solve and the writing of its results to the store) and
-> `update_state_seconds`.
+> `update_state_seconds`. The options `monitored_branches` and `in_memory_store` (below) are on that branch only, and
+> `batch/examples/speed_options_test.toml` and `speed_options_lc_test.toml` time them.
 
 ## Purpose
 
