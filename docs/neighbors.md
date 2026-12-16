@@ -41,7 +41,8 @@ paper's meta-repository) writes from a GenX solution.
 
 With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
 - Sources: only the rows of `external_interconnects.csv` whose `interface` is `HQ`. With `tie_limits: "hourly"`, the
-  HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run.
+  HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run. With `source_schedules: "fixed"`, an HQ Source
+  with a column in `tie_schedule_<year>.csv` follows that schedule instead, at no cost (`README.md`).
 - Corridors: as with `"sources"`, from every row of `external_interconnects.csv` that lists border branches, so
   `IF_NEISO_corridor` (-1400 to 1400 MW over 29-37 and 35-73), `IF_IESO_corridor` (-1600 to 1950 MW over 48-100,
   54-102 and 54-103) and `IF_PJM_corridor` (-2975 to 2975 MW over 66-134, 67-138 and 75-124). The links are not in
@@ -237,6 +238,8 @@ By Vivek:
   8570 of 8760 hours, so with the caps New York can import from IESO, without slack, in only 190 hours. Hydro-Québec
   stays a Source whose imports follow its contracts, so the HQ Sources keep their hourly caps. The option's default,
   `"hourly"`, keeps decision 10's caps.
+- on 2026-12-16, later: Hydro-Québec's ties follow fixed hourly schedules, rather than priced imports under hourly
+  caps (`source_schedules: "fixed"`).
 
 ## Where the inputs come from
 
