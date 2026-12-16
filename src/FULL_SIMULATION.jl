@@ -115,6 +115,7 @@ hydro_energy_periods = get(config, "hydro_energy_periods", false)
 external_buses       = get(config, "external_buses", false)
 warm_start           = get(config, "warm_start", false)
 branch_flow_limits   = get(config, "branch_flow_limits", "auto")
+monitored_branches   = get(config, "monitored_branches", "all")
 # "zonal": zonal.nc and unit_summary.csv (src/zonal_results.jl) with ACORN's CSV files; "full" also writes
 # PowerSimulations' own tables to results.nc
 results_detail       = get(config, "results_detail", "zonal")
@@ -131,6 +132,7 @@ storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
 storage_reservation isa Bool || error("storage_reservation must be true or false")
 warm_start isa Bool || error("warm_start must be true or false")
 branch_flow_limits in ("auto", "always") || error("branch_flow_limits must be \"auto\" or \"always\"")
+monitored_branches in ("all", "limited") || error("monitored_branches must be \"all\" or \"limited\"")
 hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
 external_buses isa Bool || error("external_buses must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
@@ -963,6 +965,23 @@ branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || tra
                      price_duals ? StaticBranch : StaticBranchUnbounded
 println("Branches: $(nameof(branch_formulation)) ($(rated_branches) built with a rating; " *
         "$(length(BRANCH_RATINGS)) whose flows BR_ interfaces limit)")
+# With monitored_branches "limited", PowerSimulations builds flows (and their limits, with StaticBranch) only for the
+# branches of monitored_branch_set (src/network_options.jl); the others stay in the PTDF network, and the outputs
+# compute their flows from the PTDF and the buses' injections (_unmonitored_flows in src/post_process.jl)
+branch_attributes = Dict{String, Any}()
+n_monitored = length(collect(get_components(Line, sys))) + length(collect(get_components(Transformer2W, sys)))
+if monitored_branches == "limited"
+    monitored = monitored_branch_set(sys; line_ratio=line_ratio)
+    n_monitored = length(monitored)
+    branch_attributes["filter_function"] = let keep = monitored
+        x -> PSY.get_name(x) in keep
+    end
+    UNMONITORED_BRANCHES[] = (
+        names=Dict("PTDFBranchFlow__$(nameof(T))" => [PSY.get_name(b) for b in get_components(T, sys)
+                                                       if !(PSY.get_name(b) in monitored)]
+                   for T in (Line, Transformer2W)),
+        ptdf=ptdf, base_power=base_power)
+end
 
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
@@ -976,8 +995,9 @@ set_device_model!(template_uc, DeviceModel(PSY.Source, ImportExportSourceModel;
 set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
 set_device_model!(template_uc, DeviceModel(EnergyReservoirStorage, StorageDispatchWithReserves;
                                            attributes=Dict{String, Any}("reservation" => storage_reservation)))
-set_device_model!(template_uc, DeviceModel(Transformer2W, branch_formulation; duals=branch_duals))
-set_device_model!(template_uc, DeviceModel(Line, branch_formulation; duals=branch_duals))
+set_device_model!(template_uc, DeviceModel(Transformer2W, branch_formulation; duals=branch_duals,
+                                           attributes=branch_attributes))
+set_device_model!(template_uc, DeviceModel(Line, branch_formulation; duals=branch_duals, attributes=branch_attributes))
 neighbor_nodes && set_device_model!(template_uc, TwoTerminalGenericHVDCLine, HVDCTwoTerminalLossless)
 set_device_model!(template_uc, RenewableDispatch, RenewableFullDispatch)
 set_device_model!(template_uc, HydroDispatch, HydroDispatchRunOfRiver)
@@ -1077,6 +1097,7 @@ set_system!(results_uc, sys)
 
 results_path = joinpath(results.path, "results")
 mkpath(results_path)
+monitored_branches == "limited" && check_unmonitored_flows(results_uc, ptdf, base_power)
 
 file_attrib = ["schema_version" => RESULTS_SCHEMA_VERSION, "run_name" => run_name, "year" => sim_year]
 if results_detail == "full"
@@ -1150,6 +1171,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
                           "branch_formulation" => string(nameof(branch_formulation)),
                           "branch_rating_interfaces" => length(rating_interfaces),
+                          "monitored_branches" => monitored_branches, "monitored_branch_count" => n_monitored,
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),

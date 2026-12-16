@@ -37,6 +37,12 @@
 #                             only Hydro-Québec stays a Source. Needs zonal_shedding
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
+#   monitored_branches        "all"* | "limited"    "limited" builds flows, and flow limits where branch_flow_limits
+#                             gives them, only for the branches that monitored_branch_set keeps (a rating, an
+#                             interface, two zones or regions, an hourly rating, a parallel circuit); the others stay
+#                             in the PTDF network. branch_flows.csv computes their flows from the PTDF and the buses'
+#                             injections; results.nc has PowerSimulations' flows of the monitored branches only
+#                             (experiment-speed only)
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
@@ -328,6 +334,55 @@ function PSI.add_constraint_dual!(
         _add_duals_like_constraints!(container, c, T)
     end
     return
+end
+
+"""
+    monitored_branch_set(sys; line_ratio=nothing)
+
+The names of the Lines and Transformer2Ws whose flows the model builds with monitored_branches "limited": those with
+a rating in the network data (below 99000 MW), in a TransmissionInterface, joining two areas (New York's zones or
+the neighbor regions: the border branches, the flows of zone_flows.csv and zonal.nc, and the flows between neighbor
+regions in neighbors.csv), with an hourly rating (a column of `line_ratio`), or in parallel with another branch
+(PowerNetworkMatrices merges parallel circuits into one flow, which PowerSimulations builds whatever the filter). A
+branch outside the set has a rating of 99999 MW, which never binds, and only branch_flows.csv reports its flow.
+Prints how many branches each reason keeps.
+"""
+function monitored_branch_set(sys; line_ratio=nothing)
+    branches = vcat(collect(PSY.get_components(PSY.Line, sys)), collect(PSY.get_components(PSY.Transformer2W, sys)))
+    in_interface = Set{String}()
+    for iface in PSY.get_components(PSY.TransmissionInterface, sys)
+        union!(in_interface, keys(PSY.get_direction_mapping(iface)))
+    end
+    buses(br) = (PSY.get_number(PSY.get_arc(br).from), PSY.get_number(PSY.get_arc(br).to))
+    circuits = Dict{Tuple{Int, Int}, Int}()      # branches between each pair of buses
+    for br in branches
+        pair = minmax(buses(br)...)
+        circuits[pair] = get(circuits, pair, 0) + 1
+    end
+    area(bus) = PSY.get_name(PSY.get_area(bus))
+    hourly = line_ratio === nothing ? String[] : names(line_ratio)
+    kinds = ("rating", "interface", "areas", "hourly rating", "parallel")
+    reasons = Dict(r => 0 for r in kinds)
+    keep = Set{String}()
+    PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
+        for br in branches
+            name = PSY.get_name(br)
+            why = [PSY.get_rating(br) < 99000.0 ? "rating" : "",
+                   name in in_interface ? "interface" : "",
+                   area(PSY.get_arc(br).from) != area(PSY.get_arc(br).to) ? "areas" : "",
+                   name in hourly ? "hourly rating" : "",
+                   circuits[minmax(buses(br)...)] > 1 ? "parallel" : ""]
+            filter!(!isempty, why)
+            isempty(why) && continue
+            push!(keep, name)
+            foreach(r -> reasons[r] += 1, why)
+        end
+    end
+    println("Monitored branches: $(length(keep)) of $(length(branches)) (" *
+            join(["$(r) $(reasons[r])" for r in kinds], ", ") *
+            "; a branch can have several reasons)")
+    println("  Not monitored: " * join(sort([PSY.get_name(b) for b in branches if !(PSY.get_name(b) in keep)]), ", "))
+    return keep
 end
 
 """

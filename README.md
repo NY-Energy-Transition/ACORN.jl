@@ -433,6 +433,12 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   same starting state. `"always"`, `transmission_ratings: "dynamic"` and `price_duals: true` keep the branches' own
   limits: `"dynamic"` scales the rated lines' ratings by hour, and `price_duals` records the duals of the limit
   constraints.
+- `monitored_branches` (experiment-speed only): `"all"` (default) or `"limited"`. With `"limited"`, PowerSimulations
+  builds flows, and flow limits where `branch_flow_limits` gives them, only for the branches with a rating in the
+  network data, in an interface, joining two zones or neighbor regions, with an hourly rating, or in parallel with
+  another branch (`monitored_branch_set` in `src/network_options.jl`). The other branches, inside one zone and rated
+  99999 MW, stay in the PTDF network; `branch_flows.csv` computes their flows from the PTDF and the buses' net
+  injections, and `results.nc` (`results_detail: "full"`) has the monitored branches' flows only.
 - `price_duals`: `true` records balance, branch and interface duals, adds each zone's hourly LMP to `zonal.nc`, and
   writes `ptdf.csv` and `interface_branches.csv`; with `results_detail: "full"`, `scripts/nodal_prices.py` turns them
   into hourly nodal and zonal prices. Default `false`.
