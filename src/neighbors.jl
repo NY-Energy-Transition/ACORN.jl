@@ -3,7 +3,7 @@
 #
 # Inputs, in <RUN_DIR>/config/neighbors/:
 #   loads.csv             region, bus_id, share (each region's shares sum to 1)
-#   monthly_factors.csv   month, factor (12 rows)
+#   monthly_factors.csv   month, factor (12 rows, for every region), or region, month, factor (12 rows a region)
 #   thermal_config.csv    the columns of config/gen/thermal_config.csv, plus region and fuel_price_column (a column of
 #                         the run's fuel price file, or empty for a unit with a constant marginal cost of COST_1 $/MWh,
 #                         such as nuclear and hydrogen-fired units)
@@ -58,6 +58,40 @@ end
 
 _bus(sys, b) = first(PSY.get_components(x -> PSY.get_number(x) == b, PSY.ACBus, sys))
 
+"""
+    neighbor_factors(dir, regions)
+
+The monthly load factors of `monthly_factors.csv` in `dir`, as a Dict from each region of `regions` to a Dict from
+month (1-12) to factor. A file with columns month and factor gives every region the same factors. A file with a
+region column as well gives each region its own: it must have the twelve months of each region in `regions`, and a
+region it lists must be a neighbor region.
+"""
+function neighbor_factors(dir, regions)
+    mf = _neighbor_table(dir, "monthly_factors.csv", ["month", "factor"])
+    if !("region" in names(mf))
+        f = _month_factors(mf, "")
+        return Dict(string(r) => f for r in regions)
+    end
+    factors = Dict{String, Dict{Int, Float64}}()
+    for g in DataFrames.groupby(mf, :region)
+        region = string(first(g.region))
+        region in NEIGHBOR_REGIONS || error("monthly_factors.csv: region $region is not one of $(NEIGHBOR_REGIONS)")
+        factors[region] = _month_factors(g, " of $region")
+    end
+    absent = setdiff(string.(regions), keys(factors))
+    isempty(absent) || error("monthly_factors.csv has no factors for $(join(absent, ", "))")
+    return factors
+end
+
+# The factor of each month 1 to 12 in `rows` (of monthly_factors.csv); `what` ends the error messages.
+function _month_factors(rows, what)
+    sort(Int.(rows.month)) == collect(1:12) ||
+        error("monthly_factors.csv must have one row for each month 1 to 12$what")
+    f = Dict(Int(r.month) => Float64(r.factor) for r in eachrow(rows))
+    all(>(0), values(f)) || error("monthly_factors.csv: the factors must be positive$what")
+    return f
+end
+
 function _cf_series(year_series, kind, unit_names)
     isempty(unit_names) && return nothing
     path = series_path(year_series, "neighbor_$(kind)")
@@ -80,7 +114,8 @@ end
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
 (`config/neighbors`) and the series of `year_series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv`
 gets a StandardLoad `load_<bus>`: its region's series times the bus's share times the factor of the hour's month in
-`monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap).
+`monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap),
+the region's own factor if the file has a region column (`neighbor_factors`).
 A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
 table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
 `renewable_cost` and storage units `storage_cost`, New York's operating costs; otherwise thermal, wind, solar and
@@ -104,11 +139,9 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         s = sum(Float64.(g.share))
         abs(s - 1.0) < 1e-6 || error("loads.csv: the shares of $(first(g.region)) sum to $s, not 1")
     end
-    mf = _neighbor_table(dir, "monthly_factors.csv", ["month", "factor"])
-    sort(Int.(mf.month)) == collect(1:12) || error("monthly_factors.csv must have one row for each month 1 to 12")
-    factor = Dict(Int(r.month) => Float64(r.factor) for r in eachrow(mf))
-    all(>(0), values(factor)) || error("monthly_factors.csv: the factors must be positive")
-    hourly_factor = [factor[Dates.month(t)] for t in model_hours()]
+    factor = neighbor_factors(dir, regions)
+    months = Dates.month.(model_hours())
+    hourly_factor = Dict(r => [factor[r][m] for m in months] for r in regions)
 
     load_path = series_path(year_series, "neighbor_load")
     region_load = read_hourly_csv(year_series, "neighbor_load")
@@ -120,7 +153,7 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         b, region = Int(r.bus_id), string(r.region)
         series = Float64.(region_load[!, region])
         all(>=(0), series) || error("$load_path: negative load in $region")
-        bus_load[b] = series .* Float64(r.share) .* hourly_factor
+        bus_load[b] = series .* Float64(r.share) .* hourly_factor[region]
         bus_zone[b] = region
     end
     for b in sort(collect(keys(bus_load)))

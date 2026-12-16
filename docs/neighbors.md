@@ -80,7 +80,8 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
   caps in every hour, and no slack was used.
 - Load: a `StandardLoad` named `load_<bus>` at each bus of `loads.csv`. In each hour, its load is the region's column
   of `neighbor_load_<year>.csv` times the bus's share times the factor in `monthly_factors.csv` for the hour's month
-  (2019 calendar).
+  (2019 calendar). The factor is the region's own if the file has a `region` column, and otherwise the same for every
+  region.
 - Thermal units (`ThermalStandard`, under the run's `thermal_formulation`): a unit whose row names a `fuel_price_column`
   burns fuel at its heat rate (`HeatRateLM_1`, `HeatRateLM_0`) and that column's weekly price; a unit whose
   `fuel_price_column` is empty (nuclear and hydrogen-fired units, which the fuel price file does not price) has a
@@ -103,7 +104,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 | File | Contents |
 |---|---|
 | `config/neighbors/loads.csv` | region, bus_id, share; regions `ISONE`, `PJM_East`, `PJM_Rest`, `IESO`; each region's shares sum to 1 |
-| `config/neighbors/monthly_factors.csv` | month, factor; 12 rows |
+| `config/neighbors/monthly_factors.csv` | month, factor; 12 rows, for every region. Or region, month, factor; 12 rows for each region of `loads.csv` |
 | `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh) |
 | `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); a wind row needs `technology` `onshore_wind` or `offshore_wind` (genx-tools writes it), or a name with one of the prefixes in `docs/outputs.md`, or the run stops |
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
@@ -120,7 +121,8 @@ The columns ACORN reads are `region`, `bus_id` and `share` (loads); `Name`, `bus
 - a row's region is not `ISONE`, `PJM_East`, `PJM_Rest` or `IESO`, or its bus is not in `bus_config.csv` or not in the
   region's zone;
 - `loads.csv` lists a bus twice, a share is negative, or a region's shares do not sum to 1;
-- `monthly_factors.csv` lacks a month or has a factor that is not positive;
+- `monthly_factors.csv` lacks a month (of a region of `loads.csv`, if it has a `region` column), lists a region that is
+  not a neighbor, or has a factor that is not positive;
 - `neighbor_load_<year>.csv` has a negative load;
 - a thermal row has neither a `fuel_price_column` nor a `COST_1`, or its `fuel_price_column` names no column of the fuel
   price file;
@@ -235,7 +237,10 @@ ACORN reads no GenX output. For the paper's runs, ny-energy-transition writes th
   as the run scales it (the baseline times `load_scaling.base`, plus the ResStock and ComStock components times
   `load_scaling.res` and `load_scaling.com`; not EV, decision 4) and L̄_base,m is New York's mean baseline load in
   month *m*, both over the years of the run's TGW experiment. ny-energy-transition computes the factors and writes
-  `monthly_factors.csv`; ACORN applies the factor of each hour's month, without interpolating between months.
+  `monthly_factors.csv`; ACORN applies the factor of each hour's month, without interpolating between months. With a
+  `region` column, the file can give each region its own factors: genx-tools' `--growth efs` scales New York's growth
+  by each region's growth in an EFS scenario relative to New York's, and IESO keeps New York's (decision of
+  2026-12-15).
 - Generators: GenX's neighbor zones, aggregated by region, technology and external bus (one row each, `Pmin` 0);
   GenX's PJM_East and PJM_Rest zones are the regions of the same names.
 - Fuel prices: each thermal row names a column of the run's fuel price file (`fuel_price_column`). The columns of
