@@ -424,11 +424,15 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   slower. Gurobi uses the start values (its `Start` attribute) only in mixed-integer problems; with them it was not
   measured. Default `false`.
 - `branch_flow_limits`: `"auto"` (default) or `"always"`. A branch with no rating in the network data gets 99999 MW,
-  which never binds. With `"auto"`, the branches have no flow limits when none has a rating in the network data,
-  `transmission_ratings` is `"static"` and `price_duals` is false; their flows are still computed and stored, and the
-  interface limits, which sum them, still apply. Their limit constraints hold most of the model's nonzeros, and
-  dropping them made each linear step 3 to 5 times faster with HiGHS, with the same objective from the same starting
-  state. `"always"` keeps the limits.
+  which never binds. With `"auto"`, `transmission_ratings: "static"` and `price_duals: false`, the branches are
+  built unrated and have no flow limits; each branch with a rating in the network data gets an interface of its own,
+  `BR_<branch>`, that limits its flow to that rating without slack, like the branch's own limits
+  (`branch_rating_interfaces` in `src/network_options.jl`). The branches' flows are still computed and stored, and
+  the interface limits, which sum them, still apply. The branches' limit constraints hold most of the model's
+  nonzeros, and dropping them made each linear step 3 to 5 times faster with HiGHS, with the same objective from the
+  same starting state. `"always"`, `transmission_ratings: "dynamic"` and `price_duals: true` keep the branches' own
+  limits: `"dynamic"` scales the rated lines' ratings by hour, and `price_duals` records the duals of the limit
+  constraints.
 - `price_duals`: `true` records balance, branch and interface duals, adds each zone's hourly LMP to `zonal.nc`, and
   writes `ptdf.csv` and `interface_branches.csv`; with `results_detail: "full"`, `scripts/nodal_prices.py` turns them
   into hourly nodal and zonal prices. Default `false`.

@@ -47,6 +47,36 @@ const THERMAL_FORMULATIONS = Dict(
 is_corridor(name) = endswith(name, "_corridor")
 # The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
 is_tie_cap(name) = startswith(name, "Ties_")
+# The interfaces that limit rated branches' flows to their ratings (branch_rating_interfaces)
+is_branch_rating(name) = startswith(name, "BR_")
+# The ratings (MW) that branch_rating_interfaces moved to interfaces, by branch: the branches are built unrated, and
+# branches.csv reports these ratings
+const BRANCH_RATINGS = Dict{String, Float64}()
+
+"""
+    branch_rating_interfaces(df_branch, names)
+
+The interfaces that limit the flows of branch_config.csv's branches (`df_branch`, named `names`) to their ratings
+when the branches are built unrated, with transmission_ratings "static", branch_flow_limits "auto" and price_duals
+false. A branch with a rating (rating_A, MW; 0 or 99999 for none) gets `BR_<branch>`, over the branch alone, with
+limits of minus and plus its rating. Circuits that join the same two buses in the same direction, which
+PowerNetworkMatrices merges into one flow, get one interface, `BR_<first circuit>`, over all of them, with the
+lowest of their ratings (99999 MW for an unrated circuit): the limit PowerSimulations 0.33.5's StaticBranch puts on
+the merged flow. Returns (name, direction mapping, rating) for each interface, in the order of the branches.
+"""
+function branch_rating_interfaces(df_branch, names)
+    rating(i) = df_branch.rating_A[i] != 0.0 ? Float64(df_branch.rating_A[i]) : 99999.0     # as the branches are built
+    circuits = Dict{Tuple{Int, Int}, Vector{Int}}()
+    for i in 1:nrow(df_branch)
+        push!(get!(circuits, (df_branch.from[i], df_branch.to[i]), Int[]), i)
+    end
+    interfaces = Tuple{String, Dict{String, Float64}, Float64}[]
+    for idx in sort(collect(values(circuits)); by=first)
+        any(i -> rating(i) < 99000.0, idx) || continue
+        push!(interfaces, ("BR_" * names[first(idx)], Dict(names[i] => 1.0 for i in idx), minimum(rating.(idx))))
+    end
+    return interfaces
+end
 
 _ts(name, values) =
     PSY.SingleTimeSeries(name, TimeArray(model_hours(), Float64.(values)); scaling_factor_multiplier=nothing)
@@ -180,9 +210,12 @@ function set_interface_models!(template, sys; dynamic::Bool, internal_slack::Boo
         name = PSY.get_name(iface)
         corridor = is_corridor(name)
         tie_cap = is_tie_cap(name)
-        formulation = (tie_cap || (dynamic && !corridor)) ? VariableMaxInterfaceFlow : ConstantMaxInterfaceFlow
+        # a branch's rating stays what the branch's own limits are: static and without slack
+        branch_rating = is_branch_rating(name)
+        formulation = (tie_cap || (dynamic && !corridor && !branch_rating)) ? VariableMaxInterfaceFlow :
+                      ConstantMaxInterfaceFlow
         set_service_model!(template, ServiceModel(PSY.TransmissionInterface, formulation, name;
-            use_slacks=corridor || tie_cap || internal_slack,
+            use_slacks=!branch_rating && (corridor || tie_cap || internal_slack),
             duals=duals ? [InterfaceFlowLimit] : DataType[]))
     end
     return
