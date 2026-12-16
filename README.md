@@ -20,6 +20,9 @@ runs (`batch/`) and for analysis (`scripts/`), and the load model as a git submo
 > With the option `solver_log: true`, a run also writes `solver.log` there: the solver's log of every step (Gurobi's
 > `LogFile`, HiGHS's `log_file`). `scripts/merge_neighbor_units.py` writes a copy of a run with its neighbor units
 > merged at each bus, and `batch/examples/neighbor_merge_test.toml` times it against the original.
+> On the branch experiment-speed, `step_trace.csv` has three more columns, the step's seconds in PowerSimulations'
+> timer sections: `update_seconds`, `solve_seconds` (the solve and the writing of its results to the store) and
+> `update_state_seconds`.
 
 ## Purpose
 
