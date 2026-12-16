@@ -10,6 +10,14 @@
 #                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export);
 #                             with neighbors "nodes", the caps of ISO-NE's, PJM's and IESO's Sources bind the flows on
 #                             their border branches and links instead (Ties_* interfaces, add_tie_caps! in neighbors.jl)
+#   neighbor_tie_caps         "hourly"* | "static"  with neighbors "nodes" and tie_limits "hourly", "static" builds no
+#                             Ties_* interfaces: the border branches' ratings, the corridors and the links' limits
+#                             (hvdc_config.csv) limit the flows to ISO-NE, PJM and IESO. The HQ Sources keep their
+#                             hourly caps
+#   source_schedules          "none"* | "fixed"     "fixed" fixes the flow of each Source with a column in
+#                             tie_schedule_<year>.csv in TIMESERIES_DIR (MW, positive into New York, negative out) to
+#                             that column in every hour, at no cost; its tie_limits caps no longer apply
+#                             (attach_source_schedules!). The other Sources are unchanged
 #   internal_interface_slack  true* | false         false makes IF_1..IF_14 hard limits (corridors keep slack)
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
@@ -46,7 +54,8 @@ const THERMAL_FORMULATIONS = Dict(
 )
 
 is_corridor(name) = endswith(name, "_corridor")
-# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
+# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly",
+# neighbor_tie_caps "hourly")
 is_tie_cap(name) = startswith(name, "Ties_")
 # The interfaces that limit rated branches' flows to their ratings (branch_rating_interfaces)
 is_branch_rating(name) = startswith(name, "BR_")
@@ -147,6 +156,10 @@ function attach_tie_limits!(sys, df, file, static)
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     for src in PSY.get_components(PSY.Source, sys)
         name = PSY.get_name(src)
+        if name in SCHEDULED_SOURCES
+            println("  $name: follows its schedule, so its caps in $file are not used")
+            continue
+        end
         cols = ("$(name)_import", "$(name)_export")
         all(c -> c in names(df), cols) || error("$file has no columns $(cols) for $name")
         multiplier = PSY.get_active_power_limits(src).max     # natural units, the same field PSI multiplies by
@@ -158,6 +171,95 @@ function attach_tie_limits!(sys, df, file, static)
         PSY.add_time_series!(sys, src, _ts("max_active_power_in", exp_ ./ multiplier))
         println("  $name: mean import cap $(round(sum(imp) / length(imp); digits=1)) of $(s.import_mw) MW, " *
                 "mean export cap $(round(sum(exp_) / length(exp_); digits=1)) of $(s.export_mw) MW")
+    end
+    return
+end
+
+# The Sources whose flow follows a fixed hourly schedule (source_schedules "fixed", attach_source_schedules!)
+const SCHEDULED_SOURCES = Set{String}()
+
+"""
+    attach_source_schedules!(sys, df, file, static)
+
+Fix the hourly flow of each Source with a column in `df` (`file`, read with `read_hourly_csv`; MW, positive into New
+York, negative out of it) to that column, and return those columns. `static` (columns source, import_mw, export_mw)
+holds the Sources' static caps. Columns that name no Source in the system are left out.
+
+PowerSimulations 0.33.5 builds a Source only with ImportExportSourceModel, which bounds its import and export from
+above by the series max_active_power_out and max_active_power_in. Each scheduled Source gets the schedule's positive
+part as the first and its negative part as the second (as fractions of `active_power_limits.max`, as in
+`attach_tie_limits!`), and the construct_device! method below bounds both from below by the same parameters, so the
+flow equals the schedule in every hour of every step. Its offer curves cost 0 \$/MWh and reach at least the schedule's
+peaks, so the objective has no import cost or export revenue for it, and a schedule above the static caps is
+followed, with a warning.
+"""
+function attach_source_schedules!(sys, df, file, static)
+    caps = Dict(r.source => r for r in eachrow(static))
+    PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
+    empty!(SCHEDULED_SOURCES)
+    for src in PSY.get_components(PSY.Source, sys)
+        name = PSY.get_name(src)
+        name in names(df) || continue
+        s = df[!, name]
+        all(x -> !ismissing(x) && isfinite(x), s) || error("$name schedule in $file has missing or non-finite values")
+        imp, exp_ = max.(Float64.(s), 0.0), max.(-Float64.(s), 0.0)
+        c = caps[name]
+        over = count((imp .> c.import_mw + 1e-6) .| (exp_ .> c.export_mw + 1e-6))
+        over > 0 && @warn "$name: the schedule in $file exceeds its static caps ($(c.import_mw) MW import, " *
+                          "$(c.export_mw) MW export) in $over hours; the Source follows the schedule"
+        multiplier = PSY.get_active_power_limits(src).max     # natural units, the same field PSI multiplies by
+        multiplier > 0 || error("$name has no import cap, so its schedule can't be attached")
+        PSY.add_time_series!(sys, src, _ts("max_active_power_out", imp ./ multiplier))
+        PSY.add_time_series!(sys, src, _ts("max_active_power_in", exp_ ./ multiplier))
+        curve(cap) = PSY.CostCurve(value_curve=PSY.PiecewiseIncrementalCurve(0.0, [0.0, cap], [0.0]))
+        PSY.set_operation_cost!(src, PSY.ImportExportCost(;
+            import_offer_curves=curve(max(c.import_mw, maximum(imp))),
+            export_offer_curves=curve(max(c.export_mw, maximum(exp_)))))
+        push!(SCHEDULED_SOURCES, name)
+        println("  $name: fixed to its schedule in $file, mean $(round(sum(s) / length(s); digits=1)) MW, " *
+                "$(count(<(0), s)) hours of export, at no cost")
+    end
+    unused = setdiff(names(df), SCHEDULED_SOURCES)
+    isempty(unused) || println("  No Source for the columns $(join(unused, ", ")) of $file: not used")
+    return df[!, sort(collect(SCHEDULED_SOURCES))]
+end
+
+struct SourceScheduleConstraint <: PSI.ConstraintType end
+
+# Lower bounds for the scheduled Sources (attach_source_schedules!): imports at least max_active_power_out's parameter
+# and exports at least max_active_power_in's, the parameters whose upper bounds PSI adds, which it updates every step.
+# PSI's own lower-bound helper for time-series parameters (add_parameterized_lower_bound_range_constraints) fails in
+# 0.33.5 (it refers to an undefined type), so the constraints are written here as PSI writes the upper bounds. This
+# method is more specific than PSI's (PTDF network model only) and runs PSI's first.
+function PSI.construct_device!(
+    container::PSI.OptimizationContainer,
+    sys::PSY.System,
+    stage::PSI.ModelConstructStage,
+    model::PSI.DeviceModel{PSY.Source, PSI.ImportExportSourceModel},
+    network_model::PSI.NetworkModel{PSI.PTDFPowerModel},
+)
+    invoke(PSI.construct_device!,
+           Tuple{PSI.OptimizationContainer, PSY.System, PSI.ModelConstructStage,
+                 PSI.DeviceModel{PSY.Source, PSI.ImportExportSourceModel},
+                 PSI.NetworkModel{<:PSI.PM.AbstractActivePowerModel}},
+           container, sys, stage, model, network_model)
+    names = [PSY.get_name(d) for d in PSI.get_available_components(model, sys) if PSY.get_name(d) in SCHEDULED_SOURCES]
+    isempty(names) && return
+    time_steps = PSI.get_time_steps(container)
+    jump_model = PSI.get_jump_model(container)
+    for (V, P, meta) in ((PSI.ActivePowerOutVariable, PSI.ActivePowerOutTimeSeriesParameter, "out"),
+                         (PSI.ActivePowerInVariable, PSI.ActivePowerInTimeSeriesParameter, "in"))
+        var = PSI.get_variable(container, V(), PSY.Source)
+        param_container = PSI.get_parameter(container, P(), PSY.Source)
+        mult = PSI.get_multiplier_array(param_container)
+        con = PSI.add_constraints_container!(container, SourceScheduleConstraint(), PSY.Source, names, time_steps;
+                                             meta=meta)
+        for name in names
+            param = PSI.get_parameter_column_refs(param_container, name)
+            for t in time_steps
+                con[name, t] = JuMP.@constraint(jump_model, var[name, t] >= mult[name, t] * param[t])
+            end
+        end
     end
     return
 end

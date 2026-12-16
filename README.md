@@ -79,7 +79,8 @@ the repository.
   IM3/HyperFACETS Thermodynamic Global Warming (TGW) Simulation Datasets [Data set].
   https://doi.org/10.57931/1885756
 - The conductor data in `preprocessing/data/conductor_types.csv` are `Data/Cablemodel.csv` from ny-clcpa2050.
-- Hourly tie limits (`tie_limits_<YEAR>.csv`, for `"tie_limits": "hourly"`) are made outside this repository.
+- Hourly tie limits (`tie_limits_<YEAR>.csv`, for `"tie_limits": "hourly"`) and tie schedules
+  (`tie_schedule_<YEAR>.csv`, for `"source_schedules": "fixed"`) are made outside this repository.
 
 ## Installation
 
@@ -207,6 +208,16 @@ GenX's line between the two regions, 10,778 MW each way in `test_run` (9,980 MW 
 least-cost solution builds). PJM_East and PJM_Rest are zones of `bus_config.csv`. `IF_14` is built only with the
 external buses, and its limits stay static even with `transmission_ratings: "dynamic"`.
 
+In `test_run`, the links in `config/grid/hvdc_config.csv`, built only with `neighbors: "nodes"`, have NYISO's
+transfer capabilities. NYISO's Technical Bulletin 223 (recertified 2026-09-08,
+https://www.nyiso.com/documents/20142/2931465/TB-223.pdf) gives Neptune 660 MW (page 1) and HTP 660 MW (page 2), each
+for imports to New York only, and Linden VFT (`VFT`) 315 MW in both directions (page 1), so Neptune's and HTP's
+`Pmin` is 0. `NPX1385CSC` (21-80) stands for two ties between Connecticut and Long Island, both at bus 80 (Northport)
+in the network: the Cross-Sound Cable, 330 MW in both directions (TB-223, page 1), and the 1385 Northport-Norwalk
+cable, 200 MW in both directions. TB-223 does not cover the 1385 cable; its transfer capability is from NYISO's
+transfer limitations report of 2026-12-15 (`SCH - NPX_1385`, https://mis.nyiso.com/public/pdf/ttcf/20261215ttcf.pdf,
+page 3). `NPX1385CSC`'s limits are ±530 MW, their sum.
+
 `runs/test_run/simulation.json` sets `sim_years` to 1982 through 2018, but the repository's series cover 1983 only.
 To run `test_run`, set `RUN_NAME="test_run"` in `config.env` and change `sim_years` to `1983`.
 
@@ -312,6 +323,14 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   `neighbors: "nodes"`, which builds no Sources for ISO-NE, PJM and IESO, the file's columns for those Sources cap the
   flows on the regions' border branches and links, with a slack at `interface_penalty` (the `Ties_*` interfaces in
   `docs/neighbors.md`).
+- `neighbor_tie_caps`: `"hourly"` (default) or `"static"`. With `neighbors: "nodes"` and `tie_limits: "hourly"`,
+  `"static"` builds no `Ties_*` interfaces, so the flows to ISO-NE, PJM and IESO are limited by the border branches'
+  ratings, the corridors and the links' limits (`hvdc_config.csv`); the HQ Sources keep their hourly caps.
+- `source_schedules`: `"none"` (default) or `"fixed"`. `"fixed"` fixes the flow of each Source with a column in
+  `tie_schedule_<YEAR>.csv` (`datetime` as in `tie_limits_<YEAR>.csv`, then MW per Source, such as `Source_HQ_D_48`;
+  positive into New York, negative out of it) to that column in every hour. Its flow costs nothing, and its
+  `tie_limits` caps no longer apply; a schedule above its static caps in `external_interconnects.csv` is followed,
+  with a warning. Sources without a column are unchanged. With `neighbors: "nodes"`, only the HQ Sources remain.
 - `export_price`: what an export earns, in $/MWh (default 0.01, so the model exports only output it cannot use in NY).
   The run warns if it is above the cheapest import price, because the model could then import power and export it
   again for a profit, to the same neighbor or another, up to the tie limits and transmission limits.
@@ -469,7 +488,7 @@ series. Each weather year has these files:
   four load components, by zone;
 - for the options that use them, `interface_ratings_<YEAR>.csv` and `line_ratings_<YEAR>.csv`, written by
   `preprocessing/make_ratings.py` (`uv run python -m preprocessing.make_ratings --help`; its docstring has examples),
-  `tie_limits_<YEAR>.csv` and `hydro_periods_<YEAR>.csv`.
+  `tie_limits_<YEAR>.csv`, `tie_schedule_<YEAR>.csv` and `hydro_periods_<YEAR>.csv`.
 
 There is no leap day: every file has exactly 8760 rows. The renewable series are capacity factors: to recover a unit's
 available generation, multiply its series by its Pmax in the run's `config/gen` tables. Because the series are
