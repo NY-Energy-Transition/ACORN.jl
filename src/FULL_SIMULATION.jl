@@ -116,6 +116,7 @@ external_buses       = get(config, "external_buses", false)
 warm_start           = get(config, "warm_start", false)
 branch_flow_limits   = get(config, "branch_flow_limits", "auto")
 monitored_branches   = get(config, "monitored_branches", "all")
+in_memory_store      = get(config, "in_memory_store", false)
 # "zonal": zonal.nc and unit_summary.csv (src/zonal_results.jl) with ACORN's CSV files; "full" also writes
 # PowerSimulations' own tables to results.nc
 results_detail       = get(config, "results_detail", "zonal")
@@ -133,6 +134,7 @@ storage_reservation isa Bool || error("storage_reservation must be true or false
 warm_start isa Bool || error("warm_start must be true or false")
 branch_flow_limits in ("auto", "always") || error("branch_flow_limits must be \"auto\" or \"always\"")
 monitored_branches in ("all", "limited") || error("monitored_branches must be \"all\" or \"limited\"")
+in_memory_store isa Bool || error("in_memory_store must be true or false")
 hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
 external_buses isa Bool || error("external_buses must be true or false")
 !storage_reservation && storage_discharge_cost == 0 &&
@@ -1081,10 +1083,14 @@ println("Executing simulation...")
 trace_path = joinpath(staging_dir, "step_trace.csv")
 trace = StepTrace(trace_path, SCRIPT_START)
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
-# results until they are written and keeps recent variables and duals for reading.
-execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128, results_channel=trace)
+# results until they are written and keeps recent variables and duals for reading. With in_memory_store, the store is
+# in memory (PowerSimulations' InMemorySimulationStore) and has no cache: it holds every step's results until the end.
+execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128, results_channel=trace,
+                                    in_memory=in_memory_store)
 close(trace)
 println("  Executed in $(round(execute_seconds; digits=1)) s")
+store_gb = in_memory_store ? round(Base.summarysize(PSI.get_simulation_store(sim)) / 2^30; digits=3) : nothing
+in_memory_store && println("  The results store in memory holds $(store_gb) GB")
 mark_stage!("execute")
 
 
@@ -1107,7 +1113,7 @@ if results_detail == "full"
 end
 
 # One row per step solved; optimizer_stats.csv keeps the window's steps, without the warm-up
-all_stats = PSI.read_optimizer_stats(results_uc)
+all_stats = optimizer_stats_table(results_uc, sim; in_memory=in_memory_store)
 optimizer_stats = all_stats[(warmup_steps + 1):end, :]
 overlap_info["warmup_solve_seconds"] = sum(all_stats.solve_time[1:warmup_steps]; init=0.0)
 CSV.write(joinpath(results_path, "optimizer_stats.csv"), optimizer_stats)
@@ -1150,6 +1156,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(all_stats.solve_time),
         "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
+        "in_memory_store_gb" => store_gb,
         "stage_seconds" => Dict(stage_marks[i][1] => round(stage_marks[i][2] - stage_marks[i - 1][2]; digits=2)
                                 for i in 2:length(stage_marks)),
         "stage_peak_memory_gb" => Dict(m[1] => round(m[3] / 2^30; digits=3) for m in stage_marks[2:end]),
@@ -1172,6 +1179,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "branch_formulation" => string(nameof(branch_formulation)),
                           "branch_rating_interfaces" => length(rating_interfaces),
                           "monitored_branches" => monitored_branches, "monitored_branch_count" => n_monitored,
+                          "in_memory_store" => in_memory_store,
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),

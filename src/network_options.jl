@@ -43,6 +43,9 @@
 #                             in the PTDF network. branch_flows.csv computes their flows from the PTDF and the buses'
 #                             injections; results.nc has PowerSimulations' flows of the monitored branches only
 #                             (experiment-speed only)
+#   in_memory_store           true | false*         keep PowerSimulations' results store in memory rather than in an
+#                             HDF5 file (execute!'s in_memory keyword); two fixes below make PowerSimulations 0.33.5's
+#                             in-memory store give what the HDF5 store gives (experiment-speed only)
 
 const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
@@ -334,6 +337,38 @@ function PSI.add_constraint_dual!(
         _add_duals_like_constraints!(container, c, T)
     end
     return
+end
+
+# PSI 0.33.5 bug: with in_memory_store (execute!'s in_memory keyword), the store keeps a result indexed by time only,
+# such as an interface's slack, as the 1-D array it is given, where the HDF5 store keeps a table of one column named
+# after the result's key. Updating the simulation state reads the result back and fails, as update_decision_state! has
+# no method for a 1-D array. This method, more specific than PSI's, stores such a result as the HDF5 store does.
+function PSI.write_result!(
+    store::PSI.DecisionModelStore,
+    name::Symbol,
+    key::PSI.OptimizationContainerKey,
+    index::PSI.DecisionModelIndexType,
+    update_timestamp::Dates.DateTime,
+    array::JuMP.Containers.DenseAxisArray{Float64, 1, Tuple{UnitRange{Int}}},
+)
+    column = only(only(PSI.get_column_names_from_axis_array(key, array)))
+    table = JuMP.Containers.DenseAxisArray(reshape(array.data, 1, :), [column], axes(array, 1))
+    return PSI.write_result!(store, name, key, index, update_timestamp, table)
+end
+
+"""
+    optimizer_stats_table(results, sim; in_memory)
+
+PowerSimulations' optimizer statistics of `results` (one row per step solved). PSI 0.33.5's in-memory store gives a
+different table from the HDF5 store's: it adds a DateTime column whose every row holds all the steps' times, and it
+leaves missing the values that the HDF5 store writes as NaN. With `in_memory`, the table is built from the stored
+statistics as the HDF5 store builds it, so that optimizer_stats.csv does not depend on the store.
+"""
+function optimizer_stats_table(results, sim; in_memory::Bool)
+    in_memory || return PSI.read_optimizer_stats(results)
+    model = PSI.get_dm_data(PSI.get_simulation_store(sim))[Symbol(PSI.get_model_name(results))]
+    return DataFrame([IS.to_namedtuple(IS.Optimization.OptimizerStats(vec(IS.Optimization.to_matrix(s))))
+                      for s in values(model.optimizer_stats)])
 end
 
 """

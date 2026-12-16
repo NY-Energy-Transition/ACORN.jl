@@ -439,6 +439,10 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   another branch (`monitored_branch_set` in `src/network_options.jl`). The other branches, inside one zone and rated
   99999 MW, stay in the PTDF network; `branch_flows.csv` computes their flows from the PTDF and the buses' net
   injections, and `results.nc` (`results_detail: "full"`) has the monitored branches' flows only.
+- `in_memory_store` (experiment-speed only): `true` keeps PowerSimulations' results store in memory instead of the
+  HDF5 file in the staging folder (`execute!`'s `in_memory` keyword). The store then holds every step's results until
+  the run ends; `timing.json` records its size as `in_memory_store_gb`. Two fixes in `src/network_options.jl` make
+  PowerSimulations 0.33.5's in-memory store give the HDF5 store's results and optimizer statistics. Default `false`.
 - `price_duals`: `true` records balance, branch and interface duals, adds each zone's hourly LMP to `zonal.nc`, and
   writes `ptdf.csv` and `interface_branches.csv`; with `results_detail: "full"`, `scripts/nodal_prices.py` turns them
   into hourly nodal and zonal prices. Default `false`.
