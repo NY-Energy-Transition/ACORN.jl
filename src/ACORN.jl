@@ -1,14 +1,23 @@
 """
 ACORN: an hourly production-cost model of New York's grid, built on Sienna (PowerSystems and PowerSimulations).
 
-For now the package runs the model script `src/FULL_SIMULATION.jl` unchanged (`run_script`); docs/package.md sets the
-order in which the script's parts become the package's functions.
+For now the package runs the model script `src/FULL_SIMULATION.jl` (`run_script`) and holds the thermal formulation
+`ThermalFullLoadDispatch`; docs/package.md sets the order in which the script's parts become the package's functions.
 """
 module ACORN
+
+using DataFrames: DataFrame, nrow
+import Dates
+import InfrastructureSystems as IS
+import JuMP
+import PowerSimulations as PSI
+import PowerSystems as PSY
 
 export run_script
 
 const SCRIPT = joinpath(@__DIR__, "FULL_SIMULATION.jl")
+
+include(joinpath("model", "full_load_dispatch.jl"))
 
 # Thrown in place of the script's top-level exit(code), so that the script's exit ends run_script, not the Julia process
 struct ScriptExit <: Exception

@@ -192,12 +192,13 @@ and a list of units to retire in a run variant, for experiments that retire some
 The first PR runs `FULL_SIMULATION.jl` unchanged at the reference commit, with HiGHS on one thread, and stores hashes
 of its outputs with the Manifest's hash. The reference commit is `main` at eb744d1 with PR #51 (commit 8221760), which
 seeds the UUIDs that InfrastructureSystems draws and hashes each service by its UUID, so that every run builds the
-same model with its variables and constraints in the same order. The references cover three runs:
+same model with its variables and constraints in the same order. The references cover four runs:
 - `test_run` with the default options;
 - `test_run` with the options the experiments use (hourly ratings, hourly tie limits, hard interfaces, an interface
   penalty of 5000, zonal shedding, price duals, `dispatch_no_min`, no source reservation and full results), from
   small synthetic rating and tie files;
-- `test_run` with three fossil units and `basic_uc`, since `test_run` has none.
+- `test_run` with three fossil units and `basic_uc`, since `test_run` has none;
+- `test_run` with `full_load_dispatch`, the same three fossil units, and test floors on its nuclear units.
 
 Each run covers two windows of 1983: three daily steps from 15 January and three from 15 July. The comparison is
 exact: every output file must be identical to the reference, byte for byte, except the three that record times

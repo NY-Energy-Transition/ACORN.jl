@@ -350,9 +350,28 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   unserved inside a zone when a binding interface limits that zone's imports. The `Shed_` units appear among the
   ThermalStandard results. Default `false`.
 - `thermal_formulation`: `"basic_dispatch"` (default; every ThermalStandard unit, which includes the nuclear and
-  hydrogen units, runs at or above Pmin), `"dispatch_no_min"` (continuous, 0 to Pmax) or `"basic_uc"` (on/off
-  binaries). Use one of the last two when units should be able to produce nothing in some hours, such as a large gas
-  fleet kept for reliability.
+  hydrogen units, runs at or above Pmin), `"dispatch_no_min"` (continuous, 0 to Pmax), `"basic_uc"` (on/off
+  binaries) or `"full_load_dispatch"` (below). Use one of the last three when units should be able to produce nothing
+  in some hours, such as a large gas fleet kept for reliability.
+  - `"full_load_dispatch"` runs each thermal unit without a floor from 0 to Pmax, as `"dispatch_no_min"` does, but
+    prices each MWh at the unit's heat rate at full output, `HeatRateLM_1 + HeatRateLM_0 / Pmax`, times its fuel
+    price, and the outputs count fuel and CO2 at that rate; the run stops if a unit's rate is not positive. Under
+    `"dispatch_no_min"`, the objective charges only `HeatRateLM_1`. Units that must keep running (nuclear, for now)
+    can be held at a floor (`output_floor`) with ramp limits (`floor_ramp`). The formulation has no start costs and no
+    minimum up or down times (`src/model/full_load_dispatch.jl`).
+- `output_floor`, with `"full_load_dispatch"`: `"practice"` (default), `"engineering"` or `"none"`. A unit's floor, the
+  smallest fraction of its Pmax that it produces in any hour, is its value in the column `floor_practice` or
+  `floor_engineering` of `nuclear_config.csv` or the neighbors' `thermal_config.csv`; a table without the column, or an
+  empty cell, gives no floor. The practice floor is the output a plant runs at in operation: its available capacity
+  (an availability factor below 1, for refueling outages) less any output it can shed while still running. The
+  engineering floor, the lowest output a unit can hold, is for sensitivity runs. Which to use is a modeling choice:
+  the PTDF and the interfaces model the network, so a floor binds only in hours when a surplus of other supply reaches
+  the unit with no binding constraint between them. Each nonzero floor in a run's tables needs its source cited beside
+  it, in a source column or the run's README.
+- `floor_ramp`, with `"full_load_dispatch"`: the most the output of a unit with a floor changes in an hour, by unit
+  type, in fractions of Pmax. `{"nuclear": {"up": 0.25, "down": 0.25}}` gives the `Ramp_Up_Percentage` and
+  `Ramp_Dn_Percentage` of nuclear in the GenX cases that ny-energy-transition builds runs from (`Thermal.csv`). A unit
+  with a floor whose type has no entry keeps its table's ramp limit (`maxRamp10`). Default: no entries.
 - `source_reservation`: `false` drops the binary variable that prevents a Source from importing and exporting in the
   same hour. Default `true`.
 - `storage_discharge_cost`: the cost of discharging storage, in $/MWh, standing for wear (default 1). Storage then

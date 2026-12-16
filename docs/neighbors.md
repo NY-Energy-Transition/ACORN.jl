@@ -122,7 +122,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 |---|---|
 | `config/neighbors/loads.csv` | region, bus_id, share; regions `ISONE`, `PJM_East`, `PJM_Rest`, `IESO`; each region's shares sum to 1 |
 | `config/neighbors/monthly_factors.csv` | month, factor; 12 rows, for every region. Or region, month, factor; 12 rows for each region of `loads.csv` |
-| `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh) |
+| `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh), and optionally `floor_practice` and `floor_engineering` (`full_load_dispatch`'s floors, fractions of Pmax; see `output_floor` in the README) |
 | `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); a wind row needs `technology` `onshore_wind` or `offshore_wind` (genx-tools writes it), or a name with one of the prefixes in `docs/outputs.md`, or the run stops |
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
 | `config/neighbors/storage_config.csv` | optional; the columns of `config/gen/storage_config.csv`, plus `region` |
