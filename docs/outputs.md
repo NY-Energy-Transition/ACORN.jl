@@ -93,7 +93,8 @@ shuffle filter. It writes the file in every run. It has these dimensions:
   `config/neighbors/loads.csv` and `bus_config.csv` name); with `external_buses: true` they are the external areas,
   which have no load or units. The coordinate `zone_in_new_york` is 1 for a New York zone and 0 for the others; an
   area of New York with no load bus would count among the others. A unit belongs to the zone of its bus.
-- `type`: the generation types, below.
+- `type`: the generation types, below. `wind` and `solar` come last, and only in a run with
+  `neighbor_renewables: "bus"`.
 - `storage_type`: `battery` (`storage_config.csv` and the neighbors' storage) and `pumped_hydro`
   (`pumped_config.csv`).
 - `fuel`: the `FuelType` labels of the units whose fuel is counted (see `unit_summary.csv`, below), as written in
@@ -125,7 +126,10 @@ Each unit's generation type comes from the table that builds it. For a thermal u
   for offshore wind, `landbasedwind_` or `onshore_wind_turbine_` for onshore wind. The run stops with an error, before
   the simulation, if a unit's `technology` is any other value, or if it has none and its name starts with none of
   these prefixes;
-- `solar_upv`: `solar_upv_config.csv`, and the neighbors' solar.
+- `solar_upv`: `solar_upv_config.csv`, and the neighbors' solar;
+- `wind` and `solar`: with `neighbor_renewables: "bus"`, the neighbors' merged wind and solar units, one of each at a
+  bus, which may mix onshore and offshore wind or utility and distributed solar (`docs/neighbors.md`). New York's
+  units keep the types above.
 
 Distributed solar and small hydro are not generation types: ACORN subtracts them from the load, and `zonal.nc` gives
 them as `dpv_mw` and `small_hydro_mw`.
@@ -134,8 +138,8 @@ Each array holds one value per hour. The arrays, with their dimensions and units
 
 - `generation_mw` (time, zone, type; MW): output of the zone's units of each type.
 - `available_mw` and `curtailed_mw` (time, zone, type; MW): power available to the curtailable types (`hydro`,
-  `wind_onshore`, `wind_offshore` and `solar_upv`) and the part not used, as in `curtailment_hourly.csv`; NaN for the
-  other types.
+  `wind_onshore`, `wind_offshore`, `solar_upv`, `wind` and `solar`) and the part not used, as in
+  `curtailment_hourly.csv`; NaN for the other types.
 - `storage_charge_mw` and `storage_discharge_mw` (time, zone, storage_type; MW): storage charging and discharging.
 - `storage_energy_mwh` (time, zone, storage_type; MWh): energy stored at the end of the hour.
 - `load_gross_mw` (time, zone; MW): the sum of the four load series (`base`, `res`, `com` and `ev`), each scaled by
@@ -168,7 +172,9 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
   and burn no fuel in the model.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
-  output above 0.000001 MW.
+  output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
+  `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective does: the heat rate at
+  full output times output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
   (`ProductionCostExpression`): the fuel cost of fuel-burning units and the variable cost of the others.
 - `storage_cost_usd` (time, zone, storage_type; $): storage's discharge times `storage_discharge_cost`. This is

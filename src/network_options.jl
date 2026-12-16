@@ -22,7 +22,13 @@
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
 #   zonal_shedding            true | false*         a Shed_<bus> unit at every load bus, cost load_shed_penalty $/MWh
-#   thermal_formulation       "basic_dispatch"* | "dispatch_no_min" | "basic_uc"
+#   thermal_formulation       "basic_dispatch"* | "dispatch_no_min" | "basic_uc" | "full_load_dispatch"
+#   output_floor              "practice"* | "engineering" | "none"  with full_load_dispatch, the column
+#                             floor_<output_floor> of nuclear_config.csv and the neighbors' thermal_config.csv that
+#                             gives the units' floors (fractions of Pmax; src/model/full_load_dispatch.jl)
+#   floor_ramp                {"<unit type>": {"up": u, "down": d}}  with full_load_dispatch, the ramp limits of the
+#                             units with a floor, in fractions of Pmax per hour; a type without an entry keeps its
+#                             table's maxRamp10
 #   source_reservation        true* | false         ImportExportSourceModel's binary that stops a Source importing
 #                             and exporting in the same hour
 #   solver                    "gurobi"* | "highs"; mip_gap (1e-2), time_limit (10000 s), threads (solver default)
@@ -39,6 +45,10 @@
 #                             load and generators at their external buses (src/neighbors.jl, docs/neighbors.md) and
 #                             the links of hvdc_config.csv;
 #                             only Hydro-Québec stays a Source. Needs zonal_shedding
+#   neighbor_ev               true | false*         with "nodes", add neighbor_ev_<year>.csv's EV load to each
+#                             region's load, without its monthly factor; no effect with "sources"
+#   neighbor_renewables       "units"* | "bus"      with "nodes", "bus" builds each external bus's wind, solar and
+#                             hydro units as one unit of each kind, with summed Pmax and capacity-weighted series
 #   external_buses            true | false*         with "sources", true also builds the ISO-NE, PJM and IESO buses,
 #                             the branches to them and the corridors; "nodes" always builds them
 #   monitored_branches        "limited"* | "all"    "limited" builds flows, and flow limits where the branches have
@@ -51,6 +61,8 @@ const THERMAL_FORMULATIONS = Dict(
     "basic_dispatch" => ThermalBasicDispatch,      # holds every unit at or above Pmin in every hour
     "dispatch_no_min" => ThermalDispatchNoMin,     # continuous, 0 to Pmax
     "basic_uc" => ThermalBasicUnitCommitment,      # on/off binaries, Pmin when on
+    # continuous, each MWh at the heat rate at full output; floors for units that must keep running
+    "full_load_dispatch" => ACORN.ThermalFullLoadDispatch,
 )
 
 is_corridor(name) = endswith(name, "_corridor")

@@ -26,10 +26,17 @@ RUN python3 -m venv /opt/venv \
 
 WORKDIR /opt/sienna_ny
 COPY Project.toml Manifest.toml ./
-RUN julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(); using HiGHS, Gurobi'
+# The dependencies compile before the code is copied, so that Docker reuses this layer when only the code changes.
+# Project.toml makes the repository the package ACORN, and precompiling needs a src/ACORN.jl, so an empty module
+# stands in until the code is copied.
+RUN mkdir src && echo "module ACORN end" > src/ACORN.jl \
+    && julia -e 'using Pkg; Pkg.instantiate(); Pkg.precompile(); using HiGHS, Gurobi' \
+    && rm -r src
 COPY src ./src
+COPY scripts/run_year.jl ./scripts/
 COPY batch ./batch
-RUN chmod -R a+rX /opt/julia-depot /opt/sienna_ny /opt/venv
+RUN julia -e 'using Pkg; Pkg.precompile()' \
+    && chmod -R a+rX /opt/julia-depot /opt/sienna_ny /opt/venv
 
 # At run time a writable depot comes first (logs, anything recompiled); the precompiled one stays read-only below it.
 # Gurobi needs a license at run time: on Hopper, the license file that GRB_LICENSE_FILE names, bound into the

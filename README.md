@@ -69,7 +69,11 @@ the repository.
   `Data/fuelPriceWeekly_2019.csv` with each natural gas column and the coal column set to one price for all 53 weeks
   (3.5695 to 4.3897 $/MMBtu for natural gas, by zone group, and 2.2 for coal), whose source is not documented.
   `src/parsing_utils.jl` assigns the columns to zones and fuels as nygrid2sienna does. The hydrogen units' fuel price
-  and heat rate are columns of `config/gen/hydrogen_config.csv`.
+  and heat rate are columns of `config/gen/hydrogen_config.csv`. Each nuclear unit's marginal cost, in $/MWh, is the
+  `COST_1` column of `config/gen/nuclear_config.csv`, and a run stops if the column is missing or a unit has no value.
+  In `test_run` it is the cost of GenX's nuclear resources in the inputs_p3 Current Policy case: the uranium price
+  (0.82 $/MMBtu) times the heat rate (10.45 MMBtu/MWh), plus variable O&M (2.47 $/MWh for the existing units, 2.86 $/MWh
+  for new ones), about 11.04 $/MWh for the existing units and 11.43 $/MWh for the new ones.
 - Weather-dependent transmission ratings need hourly weather from the TGW simulations, which
   `preprocessing/make_ratings.py` reads from the directory given as `--source-arg root=<TGW directory>` (one folder
   per experiment, such as `historical_1980_2019`). The climate scenario names (`historical`, `rcp45cooler`, ...) are
@@ -236,6 +240,10 @@ Run the simulation from the repository root:
 `run_simulation.sh` calls `src/FULL_SIMULATION.jl` once for each year in `sim_years`. The script reads
 `runs/<RUN_NAME>/simulation.json`; to use another file, pass its path: `./run_simulation.sh <simulation.json>`.
 
+The repository is also the Julia package `ACORN`, which for now runs the same script: with the environment variables
+of `config.env` set, `julia --project=. scripts/run_year.jl <simulation.json> <year>` runs one year, as
+`ACORN.run_script(<simulation.json>, <year>)` does from Julia. `docs/package.md` describes the plan for the package.
+
 The model can also run in parallel, one year per job. `run_simulation_parallel.sh` takes the path to `simulation.json`
 (`""` for the run's own) and the number of jobs, and runs the jobs with GNU parallel. To run 4 years in parallel:
 
@@ -342,9 +350,28 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   unserved inside a zone when a binding interface limits that zone's imports. The `Shed_` units appear among the
   ThermalStandard results. Default `false`.
 - `thermal_formulation`: `"basic_dispatch"` (default; every ThermalStandard unit, which includes the nuclear and
-  hydrogen units, runs at or above Pmin), `"dispatch_no_min"` (continuous, 0 to Pmax) or `"basic_uc"` (on/off
-  binaries). Use one of the last two when units should be able to produce nothing in some hours, such as a large gas
-  fleet kept for reliability.
+  hydrogen units, runs at or above Pmin), `"dispatch_no_min"` (continuous, 0 to Pmax), `"basic_uc"` (on/off
+  binaries) or `"full_load_dispatch"` (below). Use one of the last three when units should be able to produce nothing
+  in some hours, such as a large gas fleet kept for reliability.
+  - `"full_load_dispatch"` runs each thermal unit without a floor from 0 to Pmax, as `"dispatch_no_min"` does, but
+    prices each MWh at the unit's heat rate at full output, `HeatRateLM_1 + HeatRateLM_0 / Pmax`, times its fuel
+    price, and the outputs count fuel and CO2 at that rate; the run stops if a unit's rate is not positive. Under
+    `"dispatch_no_min"`, the objective charges only `HeatRateLM_1`. Units that must keep running (nuclear, for now)
+    can be held at a floor (`output_floor`) with ramp limits (`floor_ramp`). The formulation has no start costs and no
+    minimum up or down times (`src/model/full_load_dispatch.jl`).
+- `output_floor`, with `"full_load_dispatch"`: `"practice"` (default), `"engineering"` or `"none"`. A unit's floor, the
+  smallest fraction of its Pmax that it produces in any hour, is its value in the column `floor_practice` or
+  `floor_engineering` of `nuclear_config.csv` or the neighbors' `thermal_config.csv`; a table without the column, or an
+  empty cell, gives no floor. The practice floor is the output a plant runs at in operation: its available capacity
+  (an availability factor below 1, for refueling outages) less any output it can shed while still running. The
+  engineering floor, the lowest output a unit can hold, is for sensitivity runs. Which to use is a modeling choice:
+  the PTDF and the interfaces model the network, so a floor binds only in hours when a surplus of other supply reaches
+  the unit with no binding constraint between them. Each nonzero floor in a run's tables needs its source cited beside
+  it, in a source column or the run's README.
+- `floor_ramp`, with `"full_load_dispatch"`: the most the output of a unit with a floor changes in an hour, by unit
+  type, in fractions of Pmax. `{"nuclear": {"up": 0.25, "down": 0.25}}` gives the `Ramp_Up_Percentage` and
+  `Ramp_Dn_Percentage` of nuclear in the GenX cases that ny-energy-transition builds runs from (`Thermal.csv`). A unit
+  with a floor whose type has no entry keeps its table's ramp limit (`maxRamp10`). Default: no entries.
 - `source_reservation`: `false` drops the binary variable that prevents a Source from importing and exporting in the
   same hour. Default `true`.
 - `storage_discharge_cost`: the cost of discharging storage, in $/MWh, standing for wear (default 1). Storage then
@@ -469,6 +496,13 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   as Sources. Only New York's load, wind and solar set the reserve requirements, and only New York's units provide
   reserves. It needs `zonal_shedding: true`, and shedding at the external buses is reported separately from New York's.
   `docs/neighbors.md` describes the inputs and outputs.
+- `neighbor_ev`: `false` (default) or `true`, for `neighbors: "nodes"` (with `"sources"` it has no effect). `true`
+  adds each region's EV load from `neighbor_ev_<YEAR>.csv` (in MW, with the columns of `neighbor_load_<YEAR>.csv`) to
+  its buses, in the same shares, without the monthly load factors (`docs/neighbors.md`).
+- `neighbor_renewables`: `"units"` (default) or `"bus"`, for `neighbors: "nodes"`. `"bus"` builds each external bus's
+  wind units as one wind unit, its solar units as one solar unit and its hydro units as one hydro unit, with the
+  units' summed `Pmax` and their capacity factors averaged weighted by `Pmax` (`docs/neighbors.md`). `zonal.nc` and
+  `unit_summary.csv` report the merged wind and solar units as the types `wind` and `solar`.
 - `external_buses`: `false` (default) or `true`, for `neighbors: "sources"`; `"nodes"` always builds the external
   buses. `true` builds the ISO-NE, PJM and IESO buses, the branches to them and the corridors, as britols/sienna_ny
   does. Nothing is injected at those buses when the Sources sit on New York's, so their branches carry only loop flow

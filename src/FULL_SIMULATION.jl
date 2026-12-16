@@ -3,12 +3,27 @@ const SCRIPT_START = time()   # timing.json's first stage, packages, starts here
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
+import ACORN   # thermal_formulation "full_load_dispatch" (src/model/full_load_dispatch.jl)
 
 const PSY = PowerSystems
 const PSI = PowerSimulations
 const IS  = InfrastructureSystems
 
 ENV["SIENNA_RANDOM_SEED"] = "12345"
+
+# Two orders in the model would otherwise change from run to run, and with them, where a step has several optimal
+# solutions, the one the solver returns, which the later steps inherit through the storage and hydro levels:
+# - PowerSimulations orders a time series parameter's JuMP parameters by the series' UUIDs, which InfrastructureSystems
+#   draws from UUIDs.uuid4(), whose generator no seed reaches. Here they come from a generator seeded with
+#   SIENNA_RANDOM_SEED.
+# - StorageSystemsSimulations orders a storage unit's reserve variables and constraints by a Set of the reserves, which
+#   hashes them by their memory addresses. Here a service is hashed by its UUID.
+import Random
+isdefined(IS, :make_uuid) || error("InfrastructureSystems.make_uuid is gone, so the UUIDs can't be seeded")
+let rng = Random.Xoshiro(IS.get_random_seed())
+    @eval IS make_uuid() = UUIDs.uuid4($rng)
+end
+Base.hash(s::PSY.Service, h::UInt) = hash(IS.get_uuid(s), h)
 
 include(joinpath(@__DIR__, "parsing_utils.jl"))
 include(joinpath(@__DIR__, "year_overlap.jl"))
@@ -98,6 +113,9 @@ internal_slack       = get(config, "internal_interface_slack", true)
 interface_penalty    = get(config, "interface_penalty", nothing)
 zonal_shedding       = get(config, "zonal_shedding", false)
 thermal_formulation  = get(config, "thermal_formulation", "basic_dispatch")
+# With full_load_dispatch: the floors of the units that must keep running, and their ramp limits by unit type
+output_floor         = get(config, "output_floor", "practice")
+floor_ramp           = get(config, "floor_ramp", Dict{String, Any}())
 source_reservation   = get(config, "source_reservation", true)
 solver_name          = lowercase(get(config, "solver", "gurobi"))
 mip_gap              = Float64(get(config, "mip_gap", 1e-2))
@@ -108,6 +126,8 @@ max_steps            = get(config, "max_steps", nothing)
 price_duals          = get(config, "price_duals", false)
 export_price         = get(config, "export_price", 0.01)
 neighbors_mode       = get(config, "neighbors", "sources")
+neighbor_ev          = get(config, "neighbor_ev", false)
+neighbor_renewables  = get(config, "neighbor_renewables", "units")
 storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
 storage_reservation  = get(config, "storage_reservation", false)
 hydro_energy_periods = get(config, "hydro_energy_periods", false)
@@ -152,8 +172,18 @@ build_external = neighbor_nodes || external_buses
 neighbor_nodes && !zonal_shedding &&
     error("neighbors \"nodes\" needs \"zonal_shedding\": true, so that the neighbors' load can go unserved at " *
           "their own buses, at load_shed_penalty")
+neighbor_ev isa Bool || error("neighbor_ev must be true or false, not $(repr(neighbor_ev))")
+neighbor_ev && !neighbor_nodes &&
+    println("neighbor_ev: no neighbors' load with neighbors \"sources\", so their EV load is not read")
+neighbor_renewables in ("units", "bus") ||
+    error("neighbor_renewables must be \"units\" or \"bus\", not $(repr(neighbor_renewables))")
 haskey(THERMAL_FORMULATIONS, thermal_formulation) ||
     error("thermal_formulation must be one of $(sort(collect(keys(THERMAL_FORMULATIONS))))")
+output_floor in ACORN.OUTPUT_FLOORS ||
+    error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", "))")
+floor_ramp isa AbstractDict || error("floor_ramp must map unit types to {\"up\": u, \"down\": d}")
+thermal_formulation != "full_load_dispatch" && (haskey(config, "output_floor") || haskey(config, "floor_ramp")) &&
+    @warn "output_floor and floor_ramp apply only to thermal_formulation \"full_load_dispatch\"; this run ignores them"
 if !internal_slack && !zonal_shedding
     @warn "Hard internal interfaces without zonal_shedding: load behind a binding interface can only go unserved " *
           "through the reference-bus slack, whose injection would have to cross the same interface, so steps may be " *
@@ -222,6 +252,9 @@ df_ifmap    = CSV.read(joinpath(grid_dir, "interfaceflow_mapping.csv"), DataFram
 gen_dir = joinpath(ENV["RUN_DIR"], "config", "gen")
 df_thermal  = CSV.read(joinpath(gen_dir, "thermal_config.csv"), DataFrame)
 df_nuclear  = CSV.read(joinpath(gen_dir, "nuclear_config.csv"), DataFrame)
+nrow(df_nuclear) == 0 || ("COST_1" in names(df_nuclear) && !any(ismissing, df_nuclear.COST_1)) ||
+    error("$(joinpath(gen_dir, "nuclear_config.csv")) needs a COST_1 column with each unit's marginal cost in " *
+          "\$/MWh (genx-tools' build writes it from the GenX case)")
 df_hydro    = CSV.read(joinpath(gen_dir, "hydro_config.csv"),   DataFrame)
 df_storage  = CSV.read(joinpath(gen_dir, "storage_config.csv"), DataFrame)
 df_wind       = CSV.read(joinpath(gen_dir, "wind_config.csv"),      DataFrame)
@@ -552,7 +585,7 @@ println("Building nuclear generators...")
 for th in eachrow(df_nuclear)
     bus = first(get_components(x -> PSY.get_number(x) == th.bus_id, Bus, sys))
     op_cost = ThermalGenerationCost(;
-        variable=FuelCurve(; value_curve=LinearCurve(1.1), fuel_cost=1.0),
+        variable=FuelCurve(; value_curve=LinearCurve(Float64(th.COST_1)), fuel_cost=1.0),
         fixed=0.0, start_up=0.0, shut_down=0.0)
     _add_nuclear(sys, bus, name=th.Name, fuel=ThermalFuels.NUCLEAR, cost=op_cost,
                  pmin=th.Pmin, 
@@ -795,7 +828,8 @@ if neighbor_nodes
     println("Building the neighbors' load and generators...")
     neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), year_series, hourly_fuelcost,
                                  df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
-                                 renewable_cost=renewable_cost, storage_cost=storage_cost)
+                                 renewable_cost=renewable_cost, storage_cost=storage_cost, ev=neighbor_ev,
+                                 renewables=neighbor_renewables)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
@@ -806,12 +840,29 @@ unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_
     neighbor_units=neighbors === nothing ? nothing : neighbors.units,
     neighbor_thermal=neighbors === nothing ? nothing :
                      CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
-    neighbor_renewable=neighbors === nothing ? nothing :
-                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "renewable_config.csv"), DataFrame))
+    neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable)
 let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
     moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
     isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *
                             "the zone in their table: $(join(moved, ", "))"
+end
+# full_load_dispatch prices each MWh at the unit's heat rate at full output, so the outputs count fuel and CO2 at that
+# rate; it holds the units with a floor in output_floor's column of their table at or above it
+if thermal_formulation == "full_load_dispatch"
+    let pmax = Dict(zip(unit_types.unit, unit_types.capacity_mw))
+        ACORN.price_at_full_load!(thermal_units, [pmax[u] for u in thermal_units.unit])
+    end
+    ACORN.price_at_full_load!(unit_types, unit_types.capacity_mw)
+    neighbor_thermal = neighbors === nothing ? nothing :
+                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame)
+    floored = ACORN.set_floors!(sys, ACORN.read_floors(output_floor, df_nuclear, neighbor_thermal), unit_types;
+                                ramp=floor_ramp)
+    println("Output floors ($(output_floor)): $(nrow(floored)) units, $(round(sum(floored.floor_mw); digits=0)) MW " *
+            "of $(round(sum(floored.pmax_mw); digits=0)) MW")
+    for r in eachrow(floored)
+        println("  $(r.unit) ($(r.type)): floor $(round(r.floor_mw; digits=1)) of $(round(r.pmax_mw; digits=1)) MW, " *
+                "ramp $(round(r.ramp_up_mw_per_h; digits=1)) MW/h up, $(round(r.ramp_down_mw_per_h; digits=1)) down")
+    end
 end
 # Each zone's load before and after distributed solar and small hydro are subtracted (the neighbors' load has nothing
 # subtracted)
@@ -934,6 +985,9 @@ solver = if solver_name == "gurobi"
         #"DualReductions"  => 0,   # ← disambiguates infeas vs unbounded
         #"LogFile"     => joinpath(year_output_dir, "gurobi.log"),
         "MIPGap"      => mip_gap,
+        # each step from scratch: from the previous step's basis, Gurobi skips presolve, and the linear steps with
+        # neighbors "nodes" took 8 to 10 times as long (HiGHS: the optimize hook below)
+        "LPWarmStart" => 0,
         (solver_threads === nothing ? () : ("Threads" => Int(solver_threads),))...,
     )
 else
@@ -1038,8 +1092,8 @@ models = SimulationModels(
             initialize_model=false,
             optimizer_solve_log_print=false,
             check_numerical_bounds=false,
-            # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
-            # made each linear step 5-10 times slower, and Gurobi uses start values only for MIPs
+            # true hands the solver the previous step's solution as a start, from which HiGHS skips presolve (5 to 10
+            # times slower linear steps); Gurobi uses start values only for MIPs
             warm_start=warm_start,
             system_to_file=false,
             store_variable_names=false
@@ -1087,6 +1141,16 @@ println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
 monitored_branches == "limited" &&
     check_monitored_branches(PSI.get_simulation_model(models, :UC), sys; line_ratio=line_ratio)
 mark_stage!("build")
+# HiGHS, too, solves each step from scratch (Gurobi: LPWarmStart, above). It would start from the previous step's
+# basis and skip presolve, unless its solver is cleared first.
+if solver_name == "highs"
+    JuMP.set_optimize_hook(
+        PSI.get_jump_model(PSI.get_optimization_container(PSI.get_simulation_model(sim, :UC))),
+        (m; kwargs...) -> begin
+            HiGHS.Highs_clearSolver(JuMP.unsafe_backend(m))
+            JuMP.optimize!(m; ignore_optimize_hook=true, kwargs...)
+        end)
+end
 println("Executing simulation...")
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
 # results until they are written and keeps recent variables and duals for reading.
@@ -1169,6 +1233,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "neighbor_tie_caps" => neighbor_tie_caps, "source_schedules" => source_schedules,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
+                          "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
+                          "floor_ramp" => thermal_formulation == "full_load_dispatch" ? floor_ramp : nothing,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
                           "neighbors" => neighbors_mode,

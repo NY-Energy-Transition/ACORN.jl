@@ -1,0 +1,5 @@
+{
+ "manifest_sha256": "ce2637eb3893d10cbfcd453a1feee87b816b7f1ebe12c9cdbcf8a45d3dcd1e35",
+ "solver_package_version": "1.22.2",
+ "julia_threads": 4
+}

@@ -1,0 +1,58 @@
+{
+ "common": {
+  "solver": "highs",
+  "threads": 1
+ },
+ "windows": {
+  "winter": {
+   "start_step": 15,
+   "max_steps": 3
+  },
+  "july": {
+   "start_step": 196,
+   "max_steps": 3
+  }
+ },
+ "cases": {
+  "default": {
+   "options": {}
+  },
+  "experiment": {
+   "options": {
+    "transmission_ratings": "dynamic",
+    "tie_limits": "hourly",
+    "internal_interface_slack": false,
+    "interface_penalty": 5000,
+    "zonal_shedding": true,
+    "price_duals": true,
+    "thermal_formulation": "dispatch_no_min",
+    "source_reservation": false,
+    "results_detail": "full"
+   },
+   "synthetic_series": true
+  },
+  "uc": {
+   "options": {
+    "thermal_formulation": "basic_uc"
+   },
+   "replace": {
+    "gen/thermal_config.csv": "thermal_config_uc.csv"
+   }
+  },
+  "full_load": {
+   "options": {
+    "thermal_formulation": "full_load_dispatch",
+    "floor_ramp": {
+     "nuclear": {
+      "up": 0.25,
+      "down": 0.25
+     }
+    }
+   },
+   "replace": {
+    "gen/thermal_config.csv": "thermal_config_uc.csv",
+    "gen/nuclear_config.csv": "nuclear_config_floors.csv"
+   }
+  }
+ }
+}

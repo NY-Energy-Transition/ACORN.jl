@@ -3,7 +3,7 @@
 #
 # Inputs, in <RUN_DIR>/config/neighbors/:
 #   loads.csv             region, bus_id, share (each region's shares sum to 1)
-#   monthly_factors.csv   month, factor (12 rows)
+#   monthly_factors.csv   month, factor (12 rows, for every region), or region, month, factor (12 rows a region)
 #   thermal_config.csv    the columns of config/gen/thermal_config.csv, plus region and fuel_price_column (a column of
 #                         the run's fuel price file, or empty for a unit with a constant marginal cost of COST_1 $/MWh,
 #                         such as nuclear and hydrogen-fired units)
@@ -12,7 +12,10 @@
 #   storage_config.csv    (optional) the columns of config/gen/storage_config.csv, plus region
 # and in TIMESERIES_DIR: neighbor_load_<year>.csv (datetime, then one MW column per region, at the 2019 level), and
 # neighbor_wind_<year>.csv, neighbor_solar_<year>.csv and neighbor_hydro_<year>.csv (capacity factors, one column per
-# Name). A capacity-factor file is read only when its table has units.
+# Name). A capacity-factor file is read only when its table has units. With the neighbor_ev option,
+# neighbor_ev_<year>.csv (the columns of neighbor_load_<year>.csv) adds each region's EV load. With the
+# neighbor_renewables option "bus", each bus's wind, solar and hydro units are built as one unit of each kind
+# (merge_by_bus).
 
 # The neighbor regions, each a zone of bus_config.csv: ISO-NE, GenX's PJM_East (buses 124 and 125) and PJM_Rest (132,
 # 134 and 138), and IESO.
@@ -58,6 +61,40 @@ end
 
 _bus(sys, b) = first(PSY.get_components(x -> PSY.get_number(x) == b, PSY.ACBus, sys))
 
+"""
+    neighbor_factors(dir, regions)
+
+The monthly load factors of `monthly_factors.csv` in `dir`, as a Dict from each region of `regions` to a Dict from
+month (1-12) to factor. A file with columns month and factor gives every region the same factors. A file with a
+region column as well gives each region its own: it must have the twelve months of each region in `regions`, and a
+region it lists must be a neighbor region.
+"""
+function neighbor_factors(dir, regions)
+    mf = _neighbor_table(dir, "monthly_factors.csv", ["month", "factor"])
+    if !("region" in names(mf))
+        f = _month_factors(mf, "")
+        return Dict(string(r) => f for r in regions)
+    end
+    factors = Dict{String, Dict{Int, Float64}}()
+    for g in DataFrames.groupby(mf, :region)
+        region = string(first(g.region))
+        region in NEIGHBOR_REGIONS || error("monthly_factors.csv: region $region is not one of $(NEIGHBOR_REGIONS)")
+        factors[region] = _month_factors(g, " of $region")
+    end
+    absent = setdiff(string.(regions), keys(factors))
+    isempty(absent) || error("monthly_factors.csv has no factors for $(join(absent, ", "))")
+    return factors
+end
+
+# The factor of each month 1 to 12 in `rows` (of monthly_factors.csv); `what` ends the error messages.
+function _month_factors(rows, what)
+    sort(Int.(rows.month)) == collect(1:12) ||
+        error("monthly_factors.csv must have one row for each month 1 to 12$what")
+    f = Dict(Int(r.month) => Float64(r.factor) for r in eachrow(rows))
+    all(>(0), values(f)) || error("monthly_factors.csv: the factors must be positive$what")
+    return f
+end
+
 function _cf_series(year_series, kind, unit_names)
     isempty(unit_names) && return nothing
     path = series_path(year_series, "neighbor_$(kind)")
@@ -74,24 +111,60 @@ function _cf_series(year_series, kind, unit_names)
 end
 
 """
+    merge_by_bus(rows, cf, kind)
+
+One unit for each bus of `rows` (the rows of renewable_config.csv of one kind, or of hydro_config.csv), from them and
+their capacity factors `cf` (a table with a column per Name): named `<region>_<kind>_<bus>`, with Pmax the sum of the
+bus's units' and capacity factors their mean weighted by Pmax, so that the bus's available power in each hour, Pmax
+times capacity factor, is the sum of its units'. The unit's `technology` is `kind`, since it may mix technologies
+(onshore and offshore wind, utility and distributed solar); unit_catalog reports it as the type `kind`. Returns the
+units, sorted by bus (Name, bus_id, region, Pmax, kind and technology), and their capacity factors, a table with a
+column per Name.
+"""
+function merge_by_bus(rows, cf, kind)
+    merged = DataFrame(Name=String[], bus_id=Int[], region=String[], Pmax=Float64[], kind=String[],
+                       technology=String[])
+    series = DataFrame()
+    for b in sort(unique(Int.(rows.bus_id)))
+        g = rows[Int.(rows.bus_id) .== b, :]
+        region = only(unique(string.(g.region)))
+        name = "$(region)_$(kind)_$(b)"
+        P = Float64.(g.Pmax)
+        total = sum(P)
+        available = sum(P[i] .* Float64.(cf[!, string(g.Name[i])]) for i in eachindex(P))
+        series[!, name] = total > 0 ? available ./ total : zeros(length(available))
+        push!(merged, (name, b, region, total, kind, kind))
+    end
+    return merged, series
+end
+
+"""
     build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                     storage_cost)
+                     storage_cost, ev=false, renewables="units")
 
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
 (`config/neighbors`) and the series of `year_series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv`
 gets a StandardLoad `load_<bus>`: its region's series times the bus's share times the factor of the hour's month in
-`monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap).
+`monthly_factors.csv` (the month of the hour's timestamp: 2019's, or December 2018 and January 2020 in an overlap),
+the region's own factor if the file has a region column (`neighbor_factors`). With `ev`, the bus's share of its
+region's column of `neighbor_ev_<year>.csv` (MW) is added to that load, without the monthly factor.
 A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
 table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
 `renewable_cost` and storage units `storage_cost`, New York's operating costs; otherwise thermal, wind, solar and
 storage units are built as New York's are. Every hydro unit is a
-dispatchable run-of-river unit, as New York's large hydro, whatever its `is_small`.
+dispatchable run-of-river unit, as New York's large hydro, whatever its `is_small`. With `renewables = "bus"`, each
+bus's wind units are built as one wind unit, its solar units as one solar unit and its hydro units as one hydro unit
+(`merge_by_bus`); with `"units"`, the default, each row is a unit.
 
-Returns `(bus_load, bus_zone, units, regions)`: each neighbor bus's hourly load (MW) and region, a table of the units
-(unit, region, technology, bus, pmax_mw) and the regions in `loads.csv`.
+Returns `(bus_load, bus_zone, units, regions, renewable)`: each neighbor bus's hourly load (MW) and region, a table of
+the units (unit, region, technology, bus, pmax_mw), the regions in `loads.csv` and the wind and solar units built
+(the rows of `renewable_config.csv`, or the merged units, with their Name and `technology`).
 """
 function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                          storage_cost)
+                          storage_cost, ev=false, renewables="units")
+    renewables in ("units", "bus") ||
+        error("neighbor_renewables must be \"units\" or \"bus\", not $(repr(renewables))")
+    by_bus = renewables == "bus"
     bus_zone_cfg = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
 
     # --- load ---
@@ -104,23 +177,33 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         s = sum(Float64.(g.share))
         abs(s - 1.0) < 1e-6 || error("loads.csv: the shares of $(first(g.region)) sum to $s, not 1")
     end
-    mf = _neighbor_table(dir, "monthly_factors.csv", ["month", "factor"])
-    sort(Int.(mf.month)) == collect(1:12) || error("monthly_factors.csv must have one row for each month 1 to 12")
-    factor = Dict(Int(r.month) => Float64(r.factor) for r in eachrow(mf))
-    all(>(0), values(factor)) || error("monthly_factors.csv: the factors must be positive")
-    hourly_factor = [factor[Dates.month(t)] for t in model_hours()]
+    factor = neighbor_factors(dir, regions)
+    months = Dates.month.(model_hours())
+    hourly_factor = Dict(r => [factor[r][m] for m in months] for r in regions)
 
     load_path = series_path(year_series, "neighbor_load")
     region_load = read_hourly_csv(year_series, "neighbor_load")
     absent = setdiff(regions, names(region_load))
     isempty(absent) || error("$load_path has no columns for $(absent)")
+    if ev
+        ev_path = series_path(year_series, "neighbor_ev")
+        region_ev = read_hourly_csv(year_series, "neighbor_ev")
+        absent = setdiff(regions, names(region_ev))
+        isempty(absent) || error("$ev_path has no columns for $(absent)")
+    end
     bus_load = Dict{Int, Vector{Float64}}()
     bus_zone = Dict{Int, String}()
     for r in eachrow(loads)
         b, region = Int(r.bus_id), string(r.region)
         series = Float64.(region_load[!, region])
         all(>=(0), series) || error("$load_path: negative load in $region")
-        bus_load[b] = series .* Float64(r.share) .* hourly_factor
+        bus_load[b] = series .* Float64(r.share) .* hourly_factor[region]
+        if ev
+            ev_series = region_ev[!, region]
+            all(x -> !ismissing(x) && isfinite(x) && x >= 0, ev_series) ||
+                error("$ev_path: missing, non-finite or negative EV load in $region")
+            bus_load[b] .+= Float64.(ev_series) .* Float64(r.share)
+        end
         bus_zone[b] = region
     end
     for b in sort(collect(keys(bus_load)))
@@ -174,9 +257,14 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
     ren = _neighbor_table(dir, "renewable_config.csv", ["Name", "bus_id", "Pmax", "region", "kind"])
     _check_regions(ren, "renewable_config.csv", bus_zone_cfg)
     all(k -> k in ("wind", "solar"), string.(ren.kind)) || error("renewable_config.csv: kind must be wind or solar")
+    built = by_bus ? DataFrame() : ren
     for kind in ("wind", "solar")
         rows = filter(r -> string(r.kind) == kind, ren)
         cf = _cf_series(year_series, kind, rows.Name)
+        if by_bus && nrow(rows) > 0
+            rows, cf = merge_by_bus(rows, cf, kind)
+            built = vcat(built, rows)
+        end
         add_unit! = kind == "wind" ? _add_wind : _add_upv
         for gen in eachrow(rows)
             add_unit!(sys, _bus(sys, Int(gen.bus_id)), string(gen.Name), Float64(gen.Pmax), renewable_cost,
@@ -189,6 +277,10 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
     hy = _neighbor_table(dir, "hydro_config.csv", ["Name", "bus_id", "Pmax", "region"])
     _check_regions(hy, "hydro_config.csv", bus_zone_cfg)
     cf = _cf_series(year_series, "hydro", hy.Name)
+    n_hydro = nrow(hy)
+    if by_bus && n_hydro > 0
+        hy, cf = merge_by_bus(hy, cf, "hydro")
+    end
     for h in eachrow(hy)
         op_cost = HydroGenerationCost(; variable=FuelCurve(; value_curve=LinearCurve(3.0), fuel_cost=1.0), fixed=0.0)
         _add_hydro(sys, _bus(sys, Int(h.bus_id));
@@ -209,6 +301,9 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         end
     end
 
+    by_bus && println("  Neighbor wind, solar and hydro: $(nrow(ren)) wind and solar and $(n_hydro) hydro units " *
+                      "built as $(nrow(built)) and $(nrow(hy)), one of each kind per bus")
+
     # A region with units but no load would be outside `regions`: its units would count as New York's (for reserves)
     # and its border branches would not be reported as ties.
     extra = setdiff(unique(units.region), regions)
@@ -221,7 +316,7 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         println("  Neighbor $(region): mean load $(round(mean_load; digits=0)) MW; capacity (MW) " *
                 join(["$(r.technology) $(round(r.mw; digits=0))" for r in eachrow(caps)], ", "))
     end
-    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions)
+    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions, renewable=built)
 end
 
 """
