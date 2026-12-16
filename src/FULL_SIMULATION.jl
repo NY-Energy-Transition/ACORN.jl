@@ -107,6 +107,8 @@ println("Processing year: $(sim_year)")
 # upstream sienna_ny's.
 transmission_ratings = get(config, "transmission_ratings", "static")
 tie_limits_mode      = get(config, "tie_limits", "static")
+neighbor_tie_caps    = get(config, "neighbor_tie_caps", "hourly")
+source_schedules     = get(config, "source_schedules", "none")
 internal_slack       = get(config, "internal_interface_slack", true)
 interface_penalty    = get(config, "interface_penalty", nothing)
 zonal_shedding       = get(config, "zonal_shedding", false)
@@ -154,6 +156,8 @@ external_buses isa Bool || error("external_buses must be true or false")
     @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
           "at no cost, so the storage results may show cycling that wastes energy"
 tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
+neighbor_tie_caps in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\"")
+source_schedules in ("none", "fixed") || error("source_schedules must be \"none\" or \"fixed\"")
 results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
@@ -206,7 +210,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 3
+const RESULTS_SCHEMA_VERSION = 4
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -246,6 +250,9 @@ df_ifmap    = CSV.read(joinpath(grid_dir, "interfaceflow_mapping.csv"), DataFram
 gen_dir = joinpath(ENV["RUN_DIR"], "config", "gen")
 df_thermal  = CSV.read(joinpath(gen_dir, "thermal_config.csv"), DataFrame)
 df_nuclear  = CSV.read(joinpath(gen_dir, "nuclear_config.csv"), DataFrame)
+nrow(df_nuclear) == 0 || ("COST_1" in names(df_nuclear) && !any(ismissing, df_nuclear.COST_1)) ||
+    error("$(joinpath(gen_dir, "nuclear_config.csv")) needs a COST_1 column with each unit's marginal cost in " *
+          "\$/MWh (genx-tools' build writes it from the GenX case)")
 df_hydro    = CSV.read(joinpath(gen_dir, "hydro_config.csv"),   DataFrame)
 df_storage  = CSV.read(joinpath(gen_dir, "storage_config.csv"), DataFrame)
 df_wind       = CSV.read(joinpath(gen_dir, "wind_config.csv"),      DataFrame)
@@ -326,16 +333,28 @@ for (_, bus) in enumerate(eachrow(df_bus))
 end
 
 # Transmission lines and transformers
-br_name_list = Set()
-for (_, br) in enumerate(eachrow(df_branch))
+br_name_list = String[]
+for br in eachrow(df_branch)
+    name = string(br.from) * "-" * string(br.to)
+    push!(br_name_list, name in br_name_list ? name * "~2" : name)
+end
+br_rating = [br.rating_A != 0.0 ? br.rating_A : 99999.0 for br in eachrow(df_branch)]
+# With transmission_ratings "static", branch_flow_limits "auto" and price_duals false, one-branch interfaces,
+# BR_<branch>, limit the rated branches' flows to their ratings in the network data (branch_rating_interfaces in
+# network_options.jl; built with the other interfaces below, without slack), and the branches are built unrated. No
+# branch then needs flow limits (branch_formulation, below), and the rated branches' limits cost two rows per
+# interface and hour. Dynamic ratings scale the branches' own ratings, and price_duals reads the branch limits' duals,
+# so both keep them.
+rating_interfaces = transmission_ratings == "static" && branch_flow_limits == "auto" && !price_duals ?
+                    branch_rating_interfaces(df_branch, br_name_list) : []
+for (_, branches, _) in rating_interfaces, b in keys(branches)
+    BRANCH_RATINGS[b] = br_rating[findfirst(==(b), br_name_list)]
+end
+for (i, br) in enumerate(eachrow(df_branch))
     from_bus = first(get_components(x -> PSY.get_number(x) == br.from, Bus, sys))
     to_bus   = first(get_components(x -> PSY.get_number(x) == br.to,   Bus, sys))
-    name = string(br.from) * "-" * string(br.to)
-    if name in br_name_list
-        name = name * "~2"
-    end
-    push!(br_name_list, name)
-    rating = br.rating_A != 0.0 ? br.rating_A : 99999.0
+    name = br_name_list[i]
+    rating = haskey(BRANCH_RATINGS, name) ? 99999.0 : br_rating[i]
     if PSY.get_base_voltage(from_bus) == PSY.get_base_voltage(to_bus)
         _build_lines(sys; frombus=from_bus, tobus=to_bus, name=name, r=br.r, x=br.x, b=br.b, rating=rating)
     else
@@ -378,6 +397,12 @@ for idx = 1:nrow(df_iflim)
     _build_interface_flow(sys; name, rating_lb, rating_ub, ifdict)
     push!(built_interfaces, name)
 end
+for (name, ifdict, rating) in rating_interfaces
+    _build_interface_flow(sys; name, rating_lb=-rating, rating_ub=rating, ifdict)
+end
+isempty(rating_interfaces) ||
+    println("  Branch flows limited by $(length(rating_interfaces)) BR_ interfaces: " *
+            join(["$(name) ($(rating) MW)" for (name, _, rating) in rating_interfaces], ", "))
 
 # --- External interconnects (sources + corridor interface caps) ---
 df_ext = CSV.read(joinpath(grid_dir, "external_interconnects.csv"), DataFrame)
@@ -558,7 +583,7 @@ println("Building nuclear generators...")
 for th in eachrow(df_nuclear)
     bus = first(get_components(x -> PSY.get_number(x) == th.bus_id, Bus, sys))
     op_cost = ThermalGenerationCost(;
-        variable=FuelCurve(; value_curve=LinearCurve(1.1), fuel_cost=1.0),
+        variable=FuelCurve(; value_curve=LinearCurve(Float64(th.COST_1)), fuel_cost=1.0),
         fixed=0.0, start_up=0.0, shut_down=0.0)
     _add_nuclear(sys, bus, name=th.Name, fuel=ThermalFuels.NUCLEAR, cost=op_cost,
                  pmin=th.Pmin, 
@@ -872,6 +897,7 @@ interface_ratio = nothing
 line_ratio = nothing
 tie_caps = nothing
 interface_bounds = Dict()
+schedules = nothing
 if transmission_ratings == "dynamic"
     println("Attaching hourly transmission ratings...")
     f_if = series_path(year_series, "interface_ratings")
@@ -885,13 +911,23 @@ if transmission_ratings == "dynamic"
         @warn "No $(f_line): line ratings stay static"
     end
 end
+if source_schedules == "fixed"
+    println("Attaching Source schedules...")
+    schedules = attach_source_schedules!(sys, read_hourly_csv(year_series, "tie_schedule"),
+                                         series_path(year_series, "tie_schedule"), source_static)
+end
 if tie_limits_mode == "hourly"
     println("Attaching hourly tie limits...")
     f_tie = series_path(year_series, "tie_limits")
     tie_caps = read_hourly_csv(year_series, "tie_limits")
     attach_tie_limits!(sys, tie_caps, f_tie, source_static)
-    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links
-    neighbor_nodes && (interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty))
+    # With neighbors "nodes", ISO-NE's, PJM's and IESO's caps bind the flows on their border branches and links,
+    # unless neighbor_tie_caps is "static"; the HQ Sources keep their hourly caps either way
+    if neighbor_nodes && neighbor_tie_caps == "hourly"
+        interface_bounds = add_tie_caps!(sys, df_ext, tie_caps, violation_penalty)
+    elseif neighbor_nodes
+        println("  neighbor_tie_caps \"static\": no Ties_* interfaces built")
+    end
 end
 PSY.set_units_base_system!(sys, UnitSystem.SYSTEM_BASE)
 
@@ -947,6 +983,9 @@ solver = if solver_name == "gurobi"
         #"DualReductions"  => 0,   # ← disambiguates infeas vs unbounded
         #"LogFile"     => joinpath(year_output_dir, "gurobi.log"),
         "MIPGap"      => mip_gap,
+        # each step from scratch: from the previous step's basis, Gurobi skips presolve, and the linear steps with
+        # neighbors "nodes" took 8 to 10 times as long (HiGHS: the optimize hook below)
+        "LPWarmStart" => 0,
         (solver_threads === nothing ? () : ("Threads" => Int(solver_threads),))...,
     )
 else
@@ -975,16 +1014,17 @@ mark_stage!("system")
 # A branch with no rating in the network data gets 99999 MW (above), which never binds. Its flow limits are still two
 # rows per branch and hour, each over every bus's injection, and together they hold most of the model's nonzeros and
 # slow the solve (linear steps 3 to 5 times with HiGHS). With branch_flow_limits "auto", the branches have no flow
-# limits when none has a rating in the network data, transmission_ratings is "static" and price_duals is false.
-# StaticBranchUnbounded still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results
-# store.
+# limits when transmission_ratings is "static" and price_duals is false; the BR_ interfaces (above) then limit the
+# rated branches' flows to the ratings in the network data, and no branch is built with one. StaticBranchUnbounded
+# still builds the branches' flows (PTDFBranchFlow), which the interfaces sum and the results store.
 rated_branches = PSY.with_units_base(sys, UnitSystem.NATURAL_UNITS) do
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Line, sys)) +
     count(b -> PSY.get_rating(b) < 99000.0, get_components(Transformer2W, sys))
 end
 branch_formulation = branch_flow_limits == "always" || rated_branches > 0 || transmission_ratings == "dynamic" ||
                      price_duals ? StaticBranch : StaticBranchUnbounded
-println("Branches: $(nameof(branch_formulation)) ($(rated_branches) with a rating in the network data)")
+println("Branches: $(nameof(branch_formulation)) ($(rated_branches) built with a rating; " *
+        "$(length(BRANCH_RATINGS)) whose flows BR_ interfaces limit)")
 
 template_uc = PSI.template_unit_commitment(;
     network=NetworkModel(PSI.PTDFPowerModel, use_slacks=true, PTDF_matrix=ptdf,
@@ -1030,8 +1070,8 @@ models = SimulationModels(
             initialize_model=false,
             optimizer_solve_log_print=false,
             check_numerical_bounds=false,
-            # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
-            # made each linear step 5-10 times slower, and Gurobi uses start values only for MIPs
+            # true hands the solver the previous step's solution as a start, from which HiGHS skips presolve (5 to 10
+            # times slower linear steps); Gurobi uses start values only for MIPs
             warm_start=warm_start,
             system_to_file=false,
             store_variable_names=false
@@ -1077,6 +1117,16 @@ build_status = nothing
 build_seconds = @elapsed (build_status = build!(sim, serialize=true))
 println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
 mark_stage!("build")
+# HiGHS, too, solves each step from scratch (Gurobi: LPWarmStart, above). It would start from the previous step's
+# basis and skip presolve, unless its solver is cleared first.
+if solver_name == "highs"
+    JuMP.set_optimize_hook(
+        PSI.get_jump_model(PSI.get_optimization_container(PSI.get_simulation_model(sim, :UC))),
+        (m; kwargs...) -> begin
+            HiGHS.Highs_clearSolver(JuMP.unsafe_backend(m))
+            JuMP.optimize!(m; ignore_optimize_hook=true, kwargs...)
+        end)
+end
 println("Executing simulation...")
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
 # results until they are written and keeps recent variables and duals for reading.
@@ -1113,7 +1163,7 @@ println("Total simulation objective value: $(round(total_objective; digits=2))")
 export_network_flows(results_uc, sys, results_path;
     interface_ratio=interface_ratio, line_ratio=line_ratio, tie_caps=tie_caps, tie_static=source_static,
     shed_units=shed_units, load_zones=load_zones, thermal_units=thermal_units, neighbor_regions=neighbor_regions,
-    interface_bounds=interface_bounds)
+    interface_bounds=interface_bounds, schedules=schedules)
 # A failure in the neighbors' outputs is logged rather than stopping the run before its other outputs.
 if neighbors !== nothing
     try
@@ -1155,6 +1205,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "flexible_demand_shifted_mwh" => flex_shifted,
         "overlap" => overlap_info,
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
+                          "neighbor_tie_caps" => neighbor_tie_caps, "source_schedules" => source_schedules,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
@@ -1168,6 +1219,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "external_buses" => build_external,
                           "warm_start" => warm_start, "branch_flow_limits" => branch_flow_limits,
                           "branch_formulation" => string(nameof(branch_formulation)),
+                          "branch_rating_interfaces" => length(rating_interfaces),
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),

@@ -142,11 +142,13 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `zone_flows.csv`: hourly net flow between each pair of zones/areas joined by a branch or, with neighbors "nodes", a
   link (NY zones and the ISONE, IESO, PJM_East and PJM_Rest areas), positive from the first-named to the second,
   summed over the branches and links between them;
-- `ties.csv`: hourly import and export per Source with its zone and caps;
-- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes" and tie_limits
-  "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their hourly caps; with the external
-  buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the directed sum of the interface's branch
-  flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below lb_mw;
+- `ties.csv`: hourly import and export per Source with its zone and caps (for a Source with a schedule, the
+  schedule's import and export);
+- `interfaces.csv`: hourly flow, limits and slack per TransmissionInterface (with neighbors "nodes", tie_limits
+  "hourly" and neighbor_tie_caps "hourly", the Ties_* interfaces hold the ties to ISO-NE, PJM and IESO within their
+  hourly caps; with the external buses, IF_14 is the interface between PJM_East and PJM_Rest). flow_mw is the
+  directed sum of the interface's branch flows; slack_down_mw is its flow above ub_mw and slack_up_mw its flow below
+  lb_mw;
 - `unserved_by_zone.csv`: hourly load shed per NY load zone (sum of its Shed_<bus> units), then, with neighbors
   "nodes", per neighbor region (ISONE, PJM_East, PJM_Rest, IESO), and the PTDF reference-bus slack (unserved:
   SystemBalanceSlackUp; excess: SystemBalanceSlackDown), kept apart from the zones;
@@ -161,11 +163,12 @@ caps), `tie_static` (source, import_mw, export_mw: the caps ties.csv shows when 
 (from add_shed_units!), `load_zones` (NY zones with load), `thermal_units` (unit, zone, fuel, heat_rate, no_load;
 MMBtu/MWh and MMBtu/h), `neighbor_regions` (with neighbors "nodes", the regions with load at external buses),
 `interface_bounds` (name => (lb, ub), hourly MW limits of the interfaces whose limits are not their static limits times
-`interface_ratio`, from add_tie_caps!).
+`interface_ratio`, from add_tie_caps!), `schedules` (hourly MW schedules of the scheduled Sources, one column each,
+from attach_source_schedules!).
 """
 function export_network_flows(res, sys, path; interface_ratio=nothing, line_ratio=nothing, tie_caps=nothing,
                               tie_static=nothing, shed_units=nothing, load_zones=String[], thermal_units=nothing,
-                              neighbor_regions=String[], interface_bounds=Dict())
+                              neighbor_regions=String[], interface_bounds=Dict(), schedules=nothing)
     PSY.set_units_base_system!(sys, PSY.UnitSystem.NATURAL_UNITS)
     zone_of_bus = Dict(PSY.get_number(b) => PSY.get_name(PSY.get_area(b)) for b in PSY.get_components(PSY.ACBus, sys))
 
@@ -184,7 +187,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         name = PSY.get_name(br)
         arc = PSY.get_arc(br)
         f, t = PSY.get_number(arc.from), PSY.get_number(arc.to)
-        rating = PSY.get_rating(br)
+        # a branch whose flow a BR_ interface limits is built unrated (branch_rating_interfaces)
+        rating = get(BRANCH_RATINGS, name, PSY.get_rating(br))
         unlimited = rating >= 99998.0
         hourly = line_ratio !== nothing && name in names(line_ratio)
         at_limit = 0
@@ -241,14 +245,13 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         ties.bus = [PSY.get_number(PSY.get_bus(src[s])) for s in ties.source]
         ties.zone = [zone_of_bus[b] for b in ties.bus]
         h = _hour_index.(ties.DateTime)
-        if tie_caps === nothing
-            st = Dict(r.source => r for r in eachrow(tie_static))
-            ties.import_cap_mw = [st[s].import_mw for s in ties.source]
-            ties.export_cap_mw = [st[s].export_mw for s in ties.source]
-        else
-            ties.import_cap_mw = [tie_caps[i, "$(s)_import"] for (i, s) in zip(h, ties.source)]
-            ties.export_cap_mw = [tie_caps[i, "$(s)_export"] for (i, s) in zip(h, ties.source)]
-        end
+        st = Dict(r.source => r for r in eachrow(tie_static))
+        scheduled(s) = schedules !== nothing && s in names(schedules)
+        cap(i, s, dir) = scheduled(s) ? max((dir == "import" ? 1 : -1) * Float64(schedules[i, s]), 0.0) :
+                         tie_caps === nothing ? Float64(getproperty(st[s], Symbol("$(dir)_mw"))) :
+                         Float64(tie_caps[i, "$(s)_$(dir)"])
+        ties.import_cap_mw = [cap(i, s, "import") for (i, s) in zip(h, ties.source)]
+        ties.export_cap_mw = [cap(i, s, "export") for (i, s) in zip(h, ties.source)]
         sort!(ties, [:source, :DateTime])
         CSV.write(joinpath(path, "ties.csv"), ties[!, [:DateTime, :source, :bus, :zone, :import_mw, :export_mw,
                                                        :import_cap_mw, :export_cap_mw]])
@@ -280,6 +283,8 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         # PowerSimulations' InterfaceTotalFlow adds the up slack to the branch flows and subtracts the down slack
         # (PowerSimulations 0.33.5, services_models/transmission_interface.jl); flow_mw is the branch flows alone
         ifl.flow_mw .= ifl.flow_mw .- ifl.slack_up_mw .+ ifl.slack_down_mw
+        # "branch" for a BR_<branch> interface, which limits one branch's flow to its rating; "interface" for the others
+        ifl.kind = [is_branch_rating(n) ? "branch" : "interface" for n in ifl.interface]
         sort!(ifl, [:interface, :DateTime])
         CSV.write(joinpath(path, "interfaces.csv"), ifl)
     end
