@@ -10,6 +10,20 @@ const IS  = InfrastructureSystems
 
 ENV["SIENNA_RANDOM_SEED"] = "12345"
 
+# Two orders in the model would otherwise change from run to run, and with them, where a step has several optimal
+# solutions, the one the solver returns, which the later steps inherit through the storage and hydro levels:
+# - PowerSimulations orders a time series parameter's JuMP parameters by the series' UUIDs, which InfrastructureSystems
+#   draws from UUIDs.uuid4(), whose generator no seed reaches. Here they come from a generator seeded with
+#   SIENNA_RANDOM_SEED.
+# - StorageSystemsSimulations orders a storage unit's reserve variables and constraints by a Set of the reserves, which
+#   hashes them by their memory addresses. Here a service is hashed by its UUID.
+import Random
+isdefined(IS, :make_uuid) || error("InfrastructureSystems.make_uuid is gone, so the UUIDs can't be seeded")
+let rng = Random.Xoshiro(IS.get_random_seed())
+    @eval IS make_uuid() = UUIDs.uuid4($rng)
+end
+Base.hash(s::PSY.Service, h::UInt) = hash(IS.get_uuid(s), h)
+
 include(joinpath(@__DIR__, "parsing_utils.jl"))
 include(joinpath(@__DIR__, "year_overlap.jl"))
 include(joinpath(@__DIR__, "network_options.jl"))
