@@ -111,8 +111,10 @@ internal_slack       = get(config, "internal_interface_slack", true)
 interface_penalty    = get(config, "interface_penalty", nothing)
 zonal_shedding       = get(config, "zonal_shedding", false)
 thermal_formulation  = get(config, "thermal_formulation", "basic_dispatch")
-# With full_load_dispatch: the floors of the units that must keep running, and their ramp limits by unit type
+# With full_load_dispatch: the floors of the units that must keep running, and their ramp limits by unit type;
+# ny_output_floor, a fraction of Pmax, replaces output_floor's column for New York's nuclear units
 output_floor         = get(config, "output_floor", "practice")
+ny_output_floor      = get(config, "ny_output_floor", nothing)
 floor_ramp           = get(config, "floor_ramp", Dict{String, Any}())
 source_reservation   = get(config, "source_reservation", true)
 solver_name          = lowercase(get(config, "solver", "gurobi"))
@@ -174,10 +176,14 @@ neighbor_renewables in ("units", "bus") ||
 haskey(THERMAL_FORMULATIONS, thermal_formulation) ||
     error("thermal_formulation must be one of $(sort(collect(keys(THERMAL_FORMULATIONS))))")
 output_floor in ACORN.OUTPUT_FLOORS ||
-    error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", "))")
+    error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", ")), not $(repr(output_floor)); " *
+          "a fraction of Pmax for New York's nuclear units goes in ny_output_floor")
+ny_output_floor = ACORN.check_ny_output_floor(ny_output_floor)
 floor_ramp isa AbstractDict || error("floor_ramp must map unit types to {\"up\": u, \"down\": d}")
-thermal_formulation != "full_load_dispatch" && (haskey(config, "output_floor") || haskey(config, "floor_ramp")) &&
-    @warn "output_floor and floor_ramp apply only to thermal_formulation \"full_load_dispatch\"; this run ignores them"
+thermal_formulation != "full_load_dispatch" &&
+    any(k -> haskey(config, k), ("output_floor", "ny_output_floor", "floor_ramp")) &&
+    @warn "output_floor, ny_output_floor and floor_ramp apply only to thermal_formulation \"full_load_dispatch\"; " *
+          "this run ignores them"
 if !internal_slack && !zonal_shedding
     @warn "Hard internal interfaces without zonal_shedding: load behind a binding interface can only go unserved " *
           "through the reference-bus slack, whose injection would have to cross the same interface, so steps may be " *
@@ -820,7 +826,9 @@ let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
                             "the zone in their table: $(join(moved, ", "))"
 end
 # full_load_dispatch prices each MWh at the unit's heat rate at full output, so the outputs count fuel and CO2 at that
-# rate; it holds the units with a floor in output_floor's column of their table at or above it
+# rate; it holds the units with a floor at or above it: New York's nuclear units at ny_output_floor if it is set, and
+# every other unit at its value in output_floor's column of its table
+floored = nothing
 if thermal_formulation == "full_load_dispatch"
     let pmax = Dict(zip(unit_types.unit, unit_types.capacity_mw))
         ACORN.price_at_full_load!(thermal_units, [pmax[u] for u in thermal_units.unit])
@@ -828,13 +836,23 @@ if thermal_formulation == "full_load_dispatch"
     ACORN.price_at_full_load!(unit_types, unit_types.capacity_mw)
     neighbor_thermal = neighbors === nothing ? nothing :
                        CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame)
-    floored = ACORN.set_floors!(sys, ACORN.read_floors(output_floor, df_nuclear, neighbor_thermal), unit_types;
-                                ramp=floor_ramp)
-    println("Output floors ($(output_floor)): $(nrow(floored)) units, $(round(sum(floored.floor_mw); digits=0)) MW " *
-            "of $(round(sum(floored.pmax_mw); digits=0)) MW")
+    floored = ACORN.set_floors!(sys, ACORN.read_floors(output_floor, df_nuclear, neighbor_thermal;
+                                                       ny_floor=ny_output_floor), unit_types; ramp=floor_ramp)
+    println("Output floors (" * (ny_output_floor === nothing ? "output_floor $(repr(output_floor))" :
+                                 "New York: ny_output_floor $(ny_output_floor); neighbors: output_floor " *
+                                 repr(output_floor)) *
+            "): $(nrow(floored)) units, $(round(sum(floored.floor_mw); digits=0)) MW of " *
+            "$(round(sum(floored.pmax_mw); digits=0)) MW")
+    for region in vcat("NY", sort(setdiff(union(neighbor_regions, floored.region), ["NY"])))
+        g = floored[floored.region .== region, :]
+        println("  $(region): " * (nrow(g) == 0 ? "no floor" :
+                                  "floor $(join(sort(unique(g.floor)), ", ")) of Pmax, $(nrow(g)) units, " *
+                                  "$(round(sum(g.floor_mw); digits=0)) of $(round(sum(g.pmax_mw); digits=0)) MW"))
+    end
     for r in eachrow(floored)
-        println("  $(r.unit) ($(r.type)): floor $(round(r.floor_mw; digits=1)) of $(round(r.pmax_mw; digits=1)) MW, " *
-                "ramp $(round(r.ramp_up_mw_per_h; digits=1)) MW/h up, $(round(r.ramp_down_mw_per_h; digits=1)) down")
+        println("  $(r.unit) ($(r.region), $(r.type)): floor $(round(r.floor_mw; digits=1)) of " *
+                "$(round(r.pmax_mw; digits=1)) MW, ramp $(round(r.ramp_up_mw_per_h; digits=1)) MW/h up, " *
+                "$(round(r.ramp_down_mw_per_h; digits=1)) down")
     end
 end
 # Each zone's load before and after distributed solar and small hydro are subtracted (the neighbors' load has nothing
@@ -1154,10 +1172,16 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "objective_total" => total_objective,
         "flexible_demand_shifted_mwh" => flex_shifted,
         "overlap" => overlap_info,
+        # With full_load_dispatch, each region's units with a floor and their floors (fractions of Pmax), as the run
+        # resolved output_floor and ny_output_floor
+        "floors" => floored === nothing ? nothing :
+                    Dict(region => Dict(r.unit => r.floor for r in eachrow(floored) if r.region == region)
+                         for region in unique(floored.region)),
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
+                          "ny_output_floor" => thermal_formulation == "full_load_dispatch" ? ny_output_floor : nothing,
                           "floor_ramp" => thermal_formulation == "full_load_dispatch" ? floor_ramp : nothing,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,

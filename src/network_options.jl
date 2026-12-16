@@ -18,6 +18,8 @@
 #   output_floor              "practice"* | "engineering" | "none"  with full_load_dispatch, the column
 #                             floor_<output_floor> of nuclear_config.csv and the neighbors' thermal_config.csv that
 #                             gives the units' floors (fractions of Pmax; src/model/full_load_dispatch.jl)
+#   ny_output_floor           0 .. 1                with full_load_dispatch, the floor of every New York nuclear unit,
+#                             in place of output_floor's column; the neighbors' units keep output_floor's
 #   floor_ramp                {"<unit type>": {"up": u, "down": d}}  with full_load_dispatch, the ramp limits of the
 #                             units with a floor, in fractions of Pmax per hour; a type without an entry keeps its
 #                             table's maxRamp10

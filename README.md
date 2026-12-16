@@ -149,6 +149,8 @@ activate .
 instantiate
 ```
 
+The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`.
+
 To install the Python packages (for preprocessing, the analysis scripts and the load model), run `uv sync`. It also
 installs the load model as the `ny_load_model` package. The Python tests run with `uv run --with pytest pytest tests`.
 
@@ -178,7 +180,7 @@ docs/                        design documents
 ny-load-model/               the load model (git submodule)
 scripts/                     analysis of results folders, and one-off cluster jobs
 batch/                       batch runs on SLURM clusters and AWS Batch
-tests/                       Python tests
+tests/                       Python and Julia tests
 ```
 
 ### Set up a run
@@ -334,17 +336,23 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
     prices each MWh at the unit's heat rate at full output, `HeatRateLM_1 + HeatRateLM_0 / Pmax`, times its fuel
     price, and the outputs count fuel and CO2 at that rate; the run stops if a unit's rate is not positive. Under
     `"dispatch_no_min"`, the objective charges only `HeatRateLM_1`. Units that must keep running (nuclear, for now)
-    can be held at a floor (`output_floor`) with ramp limits (`floor_ramp`). The formulation has no start costs and no
-    minimum up or down times (`src/model/full_load_dispatch.jl`).
+    can be held at a floor (`output_floor`, `ny_output_floor`) with ramp limits (`floor_ramp`). The formulation has no
+    start costs and no minimum up or down times (`src/model/full_load_dispatch.jl`).
 - `output_floor`, with `"full_load_dispatch"`: `"practice"` (default), `"engineering"` or `"none"`. A unit's floor, the
   smallest fraction of its Pmax that it produces in any hour, is its value in the column `floor_practice` or
-  `floor_engineering` of `nuclear_config.csv` or the neighbors' `thermal_config.csv`; a table without the column, or an
-  empty cell, gives no floor. The practice floor is the output a plant runs at in operation: its available capacity
-  (an availability factor below 1, for refueling outages) less any output it can shed while still running. The
-  engineering floor, the lowest output a unit can hold, is for sensitivity runs. Which to use is a modeling choice:
-  the PTDF and the interfaces model the network, so a floor binds only in hours when a surplus of other supply reaches
-  the unit with no binding constraint between them. Each nonzero floor in a run's tables needs its source cited beside
-  it, in a source column or the run's README.
+  `floor_engineering` of `nuclear_config.csv` (unless `ny_output_floor` is set) or the neighbors' `thermal_config.csv`;
+  a table without the column, or an empty cell, gives no floor. The practice floor is the output a plant runs at in
+  operation: its available capacity (an availability factor below 1, for refueling outages) less any output it can
+  shed while still running. The engineering floor, the lowest output a unit can hold, is for sensitivity runs. Which
+  to use is a modeling choice: the PTDF and the interfaces model the network, so a floor binds only in hours when a
+  surplus of other supply reaches the unit with no binding constraint between them. Each nonzero floor in a run's
+  tables needs its source cited beside it, in a source column or the run's README.
+- `ny_output_floor`, with `"full_load_dispatch"`: a number from 0 to 1, the floor of every New York nuclear unit (each
+  row of `nuclear_config.csv`) as a fraction of its Pmax, in place of `output_floor`'s column; 0 gives them no floor.
+  With `neighbors: "nodes"`, the units of ISO-NE, PJM and IESO keep their floors from `output_floor`'s column. A
+  floor of 1.0 reproduces the fixed New York nuclear output of ny-clcpa2050's MATLAB model: a unit with a floor starts
+  the simulation at its Pmax, so each New York nuclear unit then produces its Pmax in every hour and never ramps.
+  `timing.json` records each unit's floor. Without the key, `output_floor` sets New York's floors too.
 - `floor_ramp`, with `"full_load_dispatch"`: the most the output of a unit with a floor changes in an hour, by unit
   type, in fractions of Pmax. `{"nuclear": {"up": 0.25, "down": 0.25}}` gives the `Ramp_Up_Percentage` and
   `Ramp_Dn_Percentage` of nuclear in the GenX cases that ny-energy-transition builds runs from (`Thermal.csv`). A unit

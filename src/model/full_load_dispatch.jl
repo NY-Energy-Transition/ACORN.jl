@@ -160,28 +160,51 @@ end
 const OUTPUT_FLOORS = ("practice", "engineering", "none")
 
 """
-    read_floors(set, tables...)
+    check_ny_output_floor(value)
 
-Each unit's floor for `set`, the value of simulation.json's `output_floor` ("practice", "engineering" or "none"): its
-value in the column `floor_<set>` of `tables` (nuclear_config.csv and the neighbors' thermal_config.csv), the smallest
-fraction of its Pmax that it produces in any hour. A table without the column, or a row with it empty or 0, gives no
-floor; "none" gives none. Returns a Dict of unit name => fraction.
+simulation.json's `ny_output_floor` as a Float64, or `nothing` for a run without the key (`value === nothing`). Stops
+unless `value` is a number in [0, 1].
 """
-function read_floors(set, tables...)
+function check_ny_output_floor(value)
+    value === nothing && return nothing
+    (value isa Real && !(value isa Bool) && 0 <= value <= 1) ||
+        error("ny_output_floor must be a number in [0, 1], a fraction of Pmax, not $(repr(value))")
+    return Float64(value)
+end
+
+"""
+    read_floors(set, nuclear, neighbor_thermal=nothing; ny_floor=nothing)
+
+Each unit's floor, the smallest fraction of its Pmax that it produces in any hour, from simulation.json's
+`output_floor` (`set`: "practice", "engineering" or "none") and `ny_output_floor` (`ny_floor`: a number in [0, 1], or
+`nothing`). New York's units, the rows of `nuclear` (nuclear_config.csv), are at `ny_floor` when it is a number and
+otherwise at their value in the column `floor_<set>`. The neighbors' units, the rows of `neighbor_thermal` (their
+thermal_config.csv, or `nothing`), are at their value in that column whatever `ny_floor` is. A table without the
+column, a row with it empty, a floor of 0 and `set` "none" give no floor. Returns a table with the columns `unit`,
+`region` ("NY", or the neighbor row's `region`) and `floor`, one row per unit with a floor.
+"""
+function read_floors(set, nuclear, neighbor_thermal=nothing; ny_floor=nothing)
     set in OUTPUT_FLOORS || error("output_floor must be one of $(join(repr.(OUTPUT_FLOORS), ", ")), not $(repr(set))")
-    floors = Dict{String, Float64}()
-    set == "none" && return floors
+    ny_floor = check_ny_output_floor(ny_floor)
     col = "floor_$(set)"
-    for df in tables
-        (df === nothing || !(col in names(df))) && continue
-        key = "Name" in names(df) ? "Name" : "name"
-        for r in eachrow(df)
-            ismissing(r[col]) && continue
-            f = Float64(r[col])
-            name = string(r[key])
-            0 <= f <= 1 || error("$col of $name is $f; it must lie in [0, 1]")
-            haskey(floors, name) && error("$name has a $col in two tables")
-            f > 0 && (floors[name] = f)
+    floors = DataFrame(unit=String[], region=String[], floor=Float64[])
+    seen = Set{String}()
+    function add!(name, region, f, source)
+        0 <= f <= 1 || error("$source of $name is $f; it must lie in [0, 1]")
+        name in seen && error("$name has a floor in two tables")
+        push!(seen, name)
+        f > 0 && push!(floors, (name, region, f))
+    end
+    from_column(df, r) = set != "none" && col in names(df) && !ismissing(r[col]) ? Float64(r[col]) : nothing
+    name_of(df, r) = string(r["Name" in names(df) ? "Name" : "name"])
+    for r in eachrow(nuclear)
+        f = ny_floor === nothing ? from_column(nuclear, r) : ny_floor
+        f === nothing || add!(name_of(nuclear, r), "NY", f, ny_floor === nothing ? col : "ny_output_floor")
+    end
+    if neighbor_thermal !== nothing
+        for r in eachrow(neighbor_thermal)
+            f = from_column(neighbor_thermal, r)
+            f === nothing || add!(name_of(neighbor_thermal, r), string(r.region), f, col)
         end
     end
     return floors
@@ -190,13 +213,13 @@ end
 """
     set_floors!(sys, floors, unit_types; ramp=Dict())
 
-Hold each thermal unit named in `floors` (from `read_floors`) at or above its fraction of Pmax in every hour under
-full_load_dispatch: set it `must_run`, its `active_power_limits.min` to the fraction times Pmax, and its output before
-the first step (`active_power`) to Pmax. `ramp` (simulation.json's `floor_ramp`) maps a unit type, as `unit_types`
-gives it (such as "nuclear"), to `Dict("up" => u, "down" => d)`: the most a unit of that type with a floor raises or
-lowers its output in an hour, as fractions of its Pmax. A unit with a floor whose type has no entry keeps the ramp
-limits of its table (maxRamp10). Returns a table of the units with a floor, with their floors and ramp limits in MW
-and MW/h.
+Hold each thermal unit in `floors` (the table `read_floors` returns) at or above its fraction of Pmax in every hour
+under full_load_dispatch: set it `must_run`, its `active_power_limits.min` to the fraction times Pmax, and its output
+before the first step (`active_power`) to Pmax. A unit with a floor of 1 then produces its Pmax in every hour, the
+first included. `ramp` (simulation.json's `floor_ramp`) maps a unit type, as `unit_types` gives it (such as "nuclear"),
+to `Dict("up" => u, "down" => d)`: the most a unit of that type with a floor raises or lowers its output in an hour, as
+fractions of its Pmax. A unit with a floor whose type has no entry keeps the ramp limits of its table (maxRamp10).
+Returns a table of the units with a floor, with their regions, floors (fractions and MW) and ramp limits in MW/h.
 """
 function set_floors!(sys, floors, unit_types; ramp=Dict{String, Any}())
     for (type, r) in ramp
@@ -204,22 +227,22 @@ function set_floors!(sys, floors, unit_types; ramp=Dict{String, Any}())
             error("floor_ramp[\"$type\"] must be {\"up\": u, \"down\": d}, fractions of Pmax per hour in (0, 1]")
     end
     type_of = Dict(zip(unit_types.unit, unit_types.type))
-    rows = DataFrame(unit=String[], type=String[], pmax_mw=Float64[], floor_mw=Float64[], ramp_up_mw_per_h=Float64[],
-                     ramp_down_mw_per_h=Float64[])
+    rows = DataFrame(unit=String[], region=String[], type=String[], floor=Float64[], pmax_mw=Float64[],
+                     floor_mw=Float64[], ramp_up_mw_per_h=Float64[], ramp_down_mw_per_h=Float64[])
     PSY.with_units_base(sys, PSY.UnitSystem.NATURAL_UNITS) do
-        for name in sort(collect(keys(floors)))
-            d = PSY.get_component(PSY.ThermalStandard, sys, name)
-            d === nothing && error("a floor for $name, which is not a thermal unit of the system")
+        for f in eachrow(sort(floors, :unit))
+            d = PSY.get_component(PSY.ThermalStandard, sys, f.unit)
+            d === nothing && error("a floor for $(f.unit), which is not a thermal unit of the system")
             pmax = PSY.get_active_power_limits(d).max
-            type = get(type_of, name, "")
+            type = get(type_of, f.unit, "")
             PSY.set_must_run!(d, true)
-            PSY.set_active_power_limits!(d, (min=floors[name] * pmax, max=pmax))
+            PSY.set_active_power_limits!(d, (min=f.floor * pmax, max=pmax))
             PSY.set_active_power!(d, pmax)
             # PowerSystems keeps ramp limits in MW per minute
             haskey(ramp, type) &&
                 PSY.set_ramp_limits!(d, (up=ramp[type]["up"] * pmax / 60, down=ramp[type]["down"] * pmax / 60))
             lim = PSY.get_ramp_limits(d)
-            push!(rows, (name, type, pmax, floors[name] * pmax, lim === nothing ? Inf : 60 * lim.up,
+            push!(rows, (f.unit, f.region, type, f.floor, pmax, f.floor * pmax, lim === nothing ? Inf : 60 * lim.up,
                          lim === nothing ? Inf : 60 * lim.down))
         end
     end
