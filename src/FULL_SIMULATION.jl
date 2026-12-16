@@ -258,6 +258,9 @@ df_ifmap    = CSV.read(joinpath(grid_dir, "interfaceflow_mapping.csv"), DataFram
 gen_dir = joinpath(ENV["RUN_DIR"], "config", "gen")
 df_thermal  = CSV.read(joinpath(gen_dir, "thermal_config.csv"), DataFrame)
 df_nuclear  = CSV.read(joinpath(gen_dir, "nuclear_config.csv"), DataFrame)
+nrow(df_nuclear) == 0 || ("COST_1" in names(df_nuclear) && !any(ismissing, df_nuclear.COST_1)) ||
+    error("$(joinpath(gen_dir, "nuclear_config.csv")) needs a COST_1 column with each unit's marginal cost in " *
+          "\$/MWh (genx-tools' build writes it from the GenX case)")
 df_hydro    = CSV.read(joinpath(gen_dir, "hydro_config.csv"),   DataFrame)
 df_storage  = CSV.read(joinpath(gen_dir, "storage_config.csv"), DataFrame)
 df_wind       = CSV.read(joinpath(gen_dir, "wind_config.csv"),      DataFrame)
@@ -588,7 +591,7 @@ println("Building nuclear generators...")
 for th in eachrow(df_nuclear)
     bus = first(get_components(x -> PSY.get_number(x) == th.bus_id, Bus, sys))
     op_cost = ThermalGenerationCost(;
-        variable=FuelCurve(; value_curve=LinearCurve(1.1), fuel_cost=1.0),
+        variable=FuelCurve(; value_curve=LinearCurve(Float64(th.COST_1)), fuel_cost=1.0),
         fixed=0.0, start_up=0.0, shut_down=0.0)
     _add_nuclear(sys, bus, name=th.Name, fuel=ThermalFuels.NUCLEAR, cost=op_cost,
                  pmin=th.Pmin, 
@@ -1000,6 +1003,9 @@ solver = if solver_name == "gurobi"
         #"DualReductions"  => 0,   # ← disambiguates infeas vs unbounded
         #"LogFile"     => joinpath(year_output_dir, "gurobi.log"),
         "MIPGap"      => mip_gap,
+        # each step from scratch: from the previous step's basis, Gurobi skips presolve, and the linear steps with
+        # neighbors "nodes" took 8 to 10 times as long (HiGHS: the optimize hook below)
+        "LPWarmStart" => 0,
         (solver_threads === nothing ? () : ("Threads" => Int(solver_threads),))...,
     )
 else
@@ -1104,8 +1110,8 @@ models = SimulationModels(
             initialize_model=false,
             optimizer_solve_log_print=false,
             check_numerical_bounds=false,
-            # true hands the solver the previous step's solution; HiGHS then drops the basis it would reuse, which
-            # made each linear step 5-10 times slower, and Gurobi uses start values only for MIPs
+            # true hands the solver the previous step's solution as a start, from which HiGHS skips presolve (5 to 10
+            # times slower linear steps); Gurobi uses start values only for MIPs
             warm_start=warm_start,
             system_to_file=false,
             store_variable_names=false
@@ -1153,6 +1159,16 @@ println("  Build status $(build_status) in $(round(build_seconds; digits=1)) s")
 monitored_branches == "limited" &&
     check_monitored_branches(PSI.get_simulation_model(models, :UC), sys; line_ratio=line_ratio)
 mark_stage!("build")
+# HiGHS, too, solves each step from scratch (Gurobi: LPWarmStart, above). It would start from the previous step's
+# basis and skip presolve, unless its solver is cleared first.
+if solver_name == "highs"
+    JuMP.set_optimize_hook(
+        PSI.get_jump_model(PSI.get_optimization_container(PSI.get_simulation_model(sim, :UC))),
+        (m; kwargs...) -> begin
+            HiGHS.Highs_clearSolver(JuMP.unsafe_backend(m))
+            JuMP.optimize!(m; ignore_optimize_hook=true, kwargs...)
+        end)
+end
 println("Executing simulation...")
 # A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
 # results until they are written and keeps recent variables and duals for reading.
