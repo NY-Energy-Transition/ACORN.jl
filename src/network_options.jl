@@ -20,6 +20,8 @@
 #   solver                    "gurobi"* | "highs"; mip_gap (1e-2), time_limit (10000 s), threads (solver default)
 #   solver_log                true | false*         write the solver's log of every step to solver.log in the
 #                             year's output folder (experiment-trace only)
+#   solver_options            {}*                   solver parameters, name => value, set after ACORN's own
+#                             (for example {"LPWarmStart": 0} for Gurobi; experiment-trace only)
 #   start_step, max_steps     a window of the year: steps start_step (1) .. start_step + max_steps - 1
 #   overlap_days              0* .. 31              days of the previous and next years' series around the year
 #                             (src/year_overlap.jl); the outputs keep the year's hours

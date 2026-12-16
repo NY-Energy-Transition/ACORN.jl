@@ -103,6 +103,7 @@ mip_gap              = Float64(get(config, "mip_gap", 1e-2))
 time_limit           = Float64(get(config, "time_limit", 10000.0))
 solver_threads       = get(config, "threads", nothing)
 solver_log           = get(config, "solver_log", false)
+solver_options       = get(config, "solver_options", Dict{String, Any}())
 start_step           = Int(get(config, "start_step", 1))
 max_steps            = get(config, "max_steps", nothing)
 price_duals          = get(config, "price_duals", false)
@@ -904,6 +905,7 @@ solver = if solver_name == "gurobi"
         (solver_log ? ("LogFile" => solver_log_path,) : ())...,
         "MIPGap"      => mip_gap,
         (solver_threads === nothing ? () : ("Threads" => Int(solver_threads),))...,
+        (String(k) => v for (k, v) in solver_options)...,   # last, so they override the settings above
     )
 else
     optimizer_with_attributes(
@@ -913,6 +915,7 @@ else
         "output_flag" => solver_log,
         (solver_log ? ("log_to_console" => false, "log_file" => solver_log_path) : ())...,
         (solver_threads === nothing ? () : ("threads" => Int(solver_threads),))...,
+        (String(k) => v for (k, v) in solver_options)...,   # last, so they override the settings above
     )
 end
 
