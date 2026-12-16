@@ -18,7 +18,8 @@ runs (`batch/`) and for analysis (`scripts/`), and the load model as a git submo
 > `maxrss_gb` (`Sys.maxrss()`), `gc_live_gb` (`Base.gc_live_bytes()`) and `gc_seconds` (the GC's total time so far),
 > with memory in GB of 2^30 bytes. `src/step_trace.jl` describes the PowerSimulations hook it uses.
 > With the option `solver_log: true`, a run also writes `solver.log` there: the solver's log of every step (Gurobi's
-> `LogFile`, HiGHS's `log_file`).
+> `LogFile`, HiGHS's `log_file`). `scripts/merge_neighbor_units.py` writes a copy of a run with its neighbor units
+> merged at each bus, and `batch/examples/neighbor_merge_test.toml` times it against the original.
 
 ## Purpose
 
