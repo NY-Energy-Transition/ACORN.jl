@@ -302,11 +302,12 @@ for br in eachrow(df_branch)
     push!(br_name_list, name in br_name_list ? name * "~2" : name)
 end
 br_rating = [br.rating_A != 0.0 ? br.rating_A : 99999.0 for br in eachrow(df_branch)]
-# With transmission_ratings "static", branch_flow_limits "auto" and price_duals false, the branches' ratings in the
-# network data are held by one-branch interfaces, BR_<branch> (branch_rating_interfaces in network_options.jl; built
-# with the other interfaces below, without slack), and the branches are built unrated. No branch then needs flow
-# limits (branch_formulation, below), and the rated branches' limits cost two rows per interface and hour. Dynamic
-# ratings scale the branches' own ratings, and price_duals reads the branch limits' duals, so both keep them.
+# With transmission_ratings "static", branch_flow_limits "auto" and price_duals false, one-branch interfaces,
+# BR_<branch>, limit the rated branches' flows to their ratings in the network data (branch_rating_interfaces in
+# network_options.jl; built with the other interfaces below, without slack), and the branches are built unrated. No
+# branch then needs flow limits (branch_formulation, below), and the rated branches' limits cost two rows per
+# interface and hour. Dynamic ratings scale the branches' own ratings, and price_duals reads the branch limits' duals,
+# so both keep them.
 rating_interfaces = transmission_ratings == "static" && branch_flow_limits == "auto" && !price_duals ?
                     branch_rating_interfaces(df_branch, br_name_list) : []
 for (_, branches, _) in rating_interfaces, b in keys(branches)
@@ -363,7 +364,7 @@ for (name, ifdict, rating) in rating_interfaces
     _build_interface_flow(sys; name, rating_lb=-rating, rating_ub=rating, ifdict)
 end
 isempty(rating_interfaces) ||
-    println("  Branch ratings held by $(length(rating_interfaces)) interfaces: " *
+    println("  Branch flows limited by $(length(rating_interfaces)) BR_ interfaces: " *
             join(["$(name) ($(rating) MW)" for (name, _, rating) in rating_interfaces], ", "))
 
 # --- External interconnects (sources + corridor interface caps) ---
