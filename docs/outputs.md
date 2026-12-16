@@ -42,12 +42,12 @@ steps (below). Power is in MW and energy in MWh unless a column's name says othe
 | `zonal.nc` | always | | the hourly results by zone, below |
 | `unit_summary.csv` | always | unit | below |
 | `results.nc` | `results_detail: "full"` | | PowerSimulations' tables, below |
-| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `overlap` (below), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `branch_rating_interfaces` (the number of `BR_` interfaces in `interfaces.csv`), `threads`, `time_limit` and `overlap_days`; results written before these fields and options were added lack them |
+| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `overlap` (below), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `branch_rating_interfaces` (the number of `BR_` interfaces in `interfaces.csv`), `monitored_branches` and `monitored_branch_count` (the number of monitored branches, counting each circuit of a parallel pair; every branch with `"all"`), `threads`, `time_limit` and `overlap_days`; results written before these fields and options were added lack them |
 | `status.json` | always | | `run_status`, PowerSimulations' final status |
 | `simulation.log` | always | | PowerSimulations' log |
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
 | `branches.csv` | always | branch | `branch`, `kind`, `from_bus`, `to_bus`, `from_zone`, `to_zone`, `rating_mw` (the rating in the network data, also for a branch whose flow a `BR_` interface limits), `hourly_rating`, `hours_at_limit` |
-| `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus |
+| `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus. With `monitored_branches: "limited"` (the default), the unmonitored branches' flows are computed from the PTDF and the buses' net injections; the run applies the same computation to the monitored branches and compares it with their built flows (`monitored_branches` in `README.md`) |
 | `zone_flows.csv` | always | hour | `DateTime`, then one column per pair of zones or regions that a branch or link connects, `<from>-><to>`: net flow from the first to the second |
 | `ties.csv` | always | hour and `Source` | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` |
 | `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw` (the directed sum of the interface's branch flows), `lb_mw`, `ub_mw`, `slack_up_mw` (flow below `lb_mw`), `slack_down_mw` (flow above `ub_mw`), `kind` (`branch` for a `BR_<branch>` interface, which limits one branch's flow to its rating in the network data, as `branch_flow_limits` in `README.md` describes; `interface` for the others) |
@@ -212,16 +212,18 @@ LMP_b = (lambda + sum_l PTDF_lb (mu_ub_l + mu_lb_l)
 ```
 
 lambda is the dual of the system balance (`CopperPlateBalanceConstraint`), mu the duals of the branch limits
-(`FlowRateConstraint`, upper and lower), nu the duals of the interface limits (`InterfaceFlowLimit`), and d_il the
-direction of branch l in interface i. PowerSimulations 0.33.5 minimizes cost, writes the balance as the sum of the
-injections equal to 0, and limits each branch's flow (its PTDF times the injections) and each interface's directed sum
-of flows, all in per unit of the system base. JuMP's dual of a constraint in a minimization is the derivative of the
-objective with respect to the constraint's right-hand side (JuMP 1.30.0, the docstring of `shadow_price`: for
-`MIN_SENSE`, the shadow price is `dual` for `<=` and `-dual` for `>=`), and PowerSimulations stores `JuMP.dual`
-unchanged. A MW of load at bus b lowers its injection, so it raises the cost by the expression in parentheses, in $
-per unit of the system base for the hour; dividing by `base_power` gives $/MWh. The duals come from the linear
-problem with the binary variables that `storage_reservation`, `source_reservation` and `thermal_formulation:
-"basic_uc"` add fixed at their solution values. An interface's links have no PTDF and add nothing to a bus's price.
+(`FlowRateConstraint`, upper and lower; with `monitored_branches: "limited"`, the monitored branches' only, since an
+unmonitored branch gets no 99999 MW limit, whose dual would be 0), nu the duals of the interface limits
+(`InterfaceFlowLimit`), and d_il the direction of branch l in interface i. PowerSimulations 0.33.5 minimizes cost,
+writes the balance as the sum of the injections equal to 0, and limits the flow of each branch it builds (its PTDF times
+the injections) and each interface's directed sum of flows, all in per unit of the system base. JuMP's dual of a
+constraint in a minimization is the derivative of the objective with respect to the constraint's right-hand side (JuMP
+1.30.0, the docstring of `shadow_price`: for `MIN_SENSE`, the shadow price is `dual` for `<=` and `-dual` for `>=`), and
+PowerSimulations stores `JuMP.dual` unchanged. A MW of load at bus b lowers its injection, so it raises the cost by the
+expression in parentheses, in $ per unit of the system base for the hour; dividing by `base_power` gives $/MWh. The
+duals come from the linear problem with the binary variables that `storage_reservation`, `source_reservation` and
+`thermal_formulation: "basic_uc"` add fixed at their solution values. An interface's links have no PTDF and add nothing
+to a bus's price.
 
 Penalties enter the prices. While an interface's slack is in use, its dual divided by `base_power` is the slack's
 penalty (`interface_penalty`, or `load_shed_penalty` / `base_power` $/MWh when `interface_penalty` is unset), so the
@@ -270,8 +272,10 @@ other than letters, digits and underscores become `_`. The array's components (u
 coordinate `<name>_component`, and the array's attributes `key` and `kind` give PowerSimulations' key and the kind of
 table (`variable`, `aux_variable`, `parameter`, `dual` or `expression`). A component without a value in an hour is NaN.
 A table with no rows, or with columns other than `DateTime`, `name` and `value`, is written as `<key>_UC.csv` instead.
-The file's attributes give `schema_version`, `run_name` and `year`. In Python, xarray reads each array as a (time ×
-component) table:
+With `monitored_branches: "limited"` (the default), `PTDFBranchFlow__Line_UC` and `PTDFBranchFlow__Transformer2W_UC`
+hold the flows of the monitored branches only, and with `price_duals` the `FlowRateConstraint` arrays hold their duals
+only; `branch_flows.csv` has every branch's flow. The file's attributes give `schema_version`, `run_name` and `year`.
+In Python, xarray reads each array as a (time × component) table:
 
 ```python
 import xarray as xr
@@ -312,8 +316,10 @@ branches are built unrated, so none has flow limits (`StaticBranchUnbounded`). T
 and `zonal.nc`'s `interface_kind` mark them: a count or sum over all of `interfaces.csv`'s rows now includes them
 unless it selects the rows whose `kind` is `interface`. `branches.csv` keeps the ratings and their hours at the
 limit. `timing.json`'s options gain `branch_rating_interfaces`. A run with `transmission_ratings: "dynamic"`,
-`price_duals` or `branch_flow_limits: "always"` builds the branches' limits as before. The other files are
-unchanged.
+`price_duals` or `branch_flow_limits: "always"` builds the branches' limits as before. Version 4 also adds
+`monitored_branches`: with `"limited"`, the default, `results.nc`'s branch flows cover the monitored branches only,
+`branch_flows.csv` still has every branch, and `timing.json`'s options gain `monitored_branches` and
+`monitored_branch_count`. The other files are unchanged.
 
 Version 3 adds `zonal.nc` and `unit_summary.csv` to every run and writes `results.nc` only with `results_detail:
 "full"`; version 2 wrote `results.nc` in every run. `timing.json`'s options gain `results_detail`. `interfaces.csv`'s
