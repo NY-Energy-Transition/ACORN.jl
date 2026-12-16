@@ -1,12 +1,13 @@
 # How much each job slows down when many share a node, so a production batch can be packed. Every job is the
 # least-cost run with neighbors "nodes", the BR_ interfaces and the "limited" branch filter, solved from scratch with
 # Gurobi on one thread (one core, CPUS_PER_TASK=2), over 1-14 April after 7 days of warm-up. The ten variants are
-# identical; with the ten years they give 100 rows, and a node running N jobs takes rows 0 to N-1, so the first ten
-# rows (r01, every year) run at every packing level and can be compared job by job. Submit one array per node,
+# identical; with the six years they give 96 rows, and a node running N jobs takes rows 0 to N-1, so the first ten
+# rows run at every packing level and can be compared job by job. The years are the least-cost run's years whose
+# neighbors on both sides have series too, as the 7 days of overlap need. Submit one array per node,
 # each with its own RESULTS_ROOT.
 # Expand with:  python batch/manifest.py batch/examples/speed_scaling_test.toml
 name = "speed_scaling_test"
-years = [1993, 1994, 1995, 2011, 2012, 2013, 2014, 2015, 2016, 2017]
+years = [1994, 2012, 2013, 2014, 2015, 2016]
 climates = ["historical"]
 solver = "gurobi"
 # steps 91 to 104 are 1-14 April
@@ -47,3 +48,21 @@ name = "r09"
 
 [[variants]]
 name = "r10"
+
+[[variants]]
+name = "r11"
+
+[[variants]]
+name = "r12"
+
+[[variants]]
+name = "r13"
+
+[[variants]]
+name = "r14"
+
+[[variants]]
+name = "r15"
+
+[[variants]]
+name = "r16"
