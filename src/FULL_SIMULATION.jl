@@ -119,6 +119,8 @@ output_floor         = get(config, "output_floor", "practice")
 ny_output_floor      = get(config, "ny_output_floor", nothing)
 floor_ramp           = get(config, "floor_ramp", Dict{String, Any}())
 source_reservation   = get(config, "source_reservation", true)
+# Multiplies New York's load after load_scaling (distributed solar, small hydro and the neighbors' load unchanged)
+ny_load_multiplier   = get(config, "ny_load_multiplier", 1.0)
 solver_name          = lowercase(get(config, "solver", "gurobi"))
 mip_gap              = Float64(get(config, "mip_gap", 1e-2))
 time_limit           = Float64(get(config, "time_limit", 10000.0))
@@ -185,6 +187,10 @@ output_floor in ACORN.OUTPUT_FLOORS ||
     error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", ")), not $(repr(output_floor)); " *
           "a fraction of Pmax for New York's nuclear units goes in ny_output_floor")
 ny_output_floor = ACORN.check_ny_output_floor(ny_output_floor)
+ny_load_multiplier isa Real && !(ny_load_multiplier isa Bool) && isfinite(ny_load_multiplier) &&
+    ny_load_multiplier >= 0 ||
+    error("ny_load_multiplier must be a number of at least 0, not $(repr(ny_load_multiplier))")
+ny_load_multiplier = Float64(ny_load_multiplier)
 floor_ramp isa AbstractDict || error("floor_ramp must map unit types to {\"up\": u, \"down\": d}")
 thermal_formulation != "full_load_dispatch" &&
     any(k -> haskey(config, k), ("output_floor", "ny_output_floor", "floor_ramp")) &&
@@ -726,7 +732,7 @@ for (key, name) in components
     cfg = CSV.read(joinpath(ENV["RUN_DIR"], "config", "load", "load_$(name)_config.csv"), DataFrame)
     ts  = read_series(year_series, "load_$(name)")
     "load_MW" in names(cfg) && DataFrames.rename!(cfg, :load_MW => :bus_load_MW)
-    s = scaling[key]
+    s = scaling[key] * ny_load_multiplier
     for r in eachrow(cfg)
         b = Int(r.bus_id)
         bus_zone[b] = r.zone
@@ -1260,6 +1266,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "ny_output_floor" => thermal_formulation == "full_load_dispatch" ? ny_output_floor : nothing,
                           "floor_ramp" => thermal_formulation == "full_load_dispatch" ? floor_ramp : nothing,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
+                          "ny_load_multiplier" => ny_load_multiplier,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
                           "neighbors" => neighbors_mode,
                           "storage_discharge_cost" => storage_discharge_cost,
