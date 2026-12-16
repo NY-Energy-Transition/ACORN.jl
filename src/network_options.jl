@@ -10,6 +10,10 @@
 #                             tie_limits_<year>.csv in TIMESERIES_DIR (MW columns <Source>_import, <Source>_export);
 #                             with neighbors "nodes", the caps of ISO-NE's, PJM's and IESO's Sources bind the flows on
 #                             their border branches and links instead (Ties_* interfaces, add_tie_caps! in neighbors.jl)
+#   neighbor_tie_caps         "hourly"* | "static"  with neighbors "nodes" and tie_limits "hourly", "static" builds no
+#                             Ties_* interfaces: the border branches' ratings, the corridors and the links' limits
+#                             (hvdc_config.csv) limit the flows to ISO-NE, PJM and IESO. The HQ Sources keep their
+#                             hourly caps
 #   internal_interface_slack  true* | false         false makes IF_1..IF_14 hard limits (corridors keep slack)
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
@@ -45,7 +49,8 @@ const THERMAL_FORMULATIONS = Dict(
 )
 
 is_corridor(name) = endswith(name, "_corridor")
-# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly")
+# The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly",
+# neighbor_tie_caps "hourly")
 is_tie_cap(name) = startswith(name, "Ties_")
 
 _ts(name, values) =

@@ -316,6 +316,9 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
   `neighbors: "nodes"`, which builds no Sources for ISO-NE, PJM and IESO, the file's columns for those Sources cap the
   flows on the regions' border branches and links, with a slack at `interface_penalty` (the `Ties_*` interfaces in
   `docs/neighbors.md`).
+- `neighbor_tie_caps`: `"hourly"` (default) or `"static"`. With `neighbors: "nodes"` and `tie_limits: "hourly"`,
+  `"static"` builds no `Ties_*` interfaces, so the flows to ISO-NE, PJM and IESO are limited by the border branches'
+  ratings, the corridors and the links' limits (`hvdc_config.csv`); the HQ Sources keep their hourly caps.
 - `export_price`: what an export earns, in $/MWh (default 0.01, so the model exports only output it cannot use in NY).
   The run warns if it is above the cheapest import price, because the model could then import power and export it
   again for a profit, to the same neighbor or another, up to the tie limits and transmission limits.
