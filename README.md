@@ -155,8 +155,9 @@ instantiate
 ```
 
 The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`, those of
-`hydrogen_fuel`'s CO2 accounting with `julia --project=. tests/test_hydrogen_fuel.jl`, and those of the emissions
-attribution with `julia --project=. tests/test_regional_co2.jl`.
+`hydrogen_fuel`'s CO2 accounting with `julia --project=. tests/test_hydrogen_fuel.jl`, those of the emissions
+attribution with `julia --project=. tests/test_regional_co2.jl`, and those of the neighbors' monthly load factors with
+`julia --project=. tests/test_neighbor_load.jl`.
 
 To install the Python packages (for preprocessing, the analysis scripts and the load model), run `uv sync`. It also
 installs the load model as the `ny_load_model` package. The Python tests run with `uv run --with pytest pytest tests`.
