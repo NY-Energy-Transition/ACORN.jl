@@ -73,12 +73,30 @@ end
 
 # kg CO2 per MMBtu, EPA GHG Emission Factors Hub (2025 Hub, January 2025), Table 1 (stationary combustion), rows
 # "Natural Gas", "Distillate Fuel Oil No. 2", "Kerosene", "Residual Fuel Oil No. 6" and, for coal, "Mixed (Electric
-# Power Sector)". Hydrogen emits no CO2. The Shed_ units are not in thermal_units, so they have no CO2 rows.
+# Power Sector)". Hydrogen emits no CO2. Renewable natural gas ("rng", hydrogen_fuel: "rng") emits no fossil CO2; its
+# CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU). The Shed_ units are not in thermal_units, so they have no CO2 rows.
 const CO2_KG_PER_MMBTU = Dict(
     "Natural Gas" => 53.06, "NG" => 53.06,
     "Fuel Oil 2" => 73.96, "Kerosene" => 75.20, "Fuel Oil 6" => 75.10,
-    "Coal" => 95.52, "hydrogen" => 0.0,
+    "Coal" => 95.52, "hydrogen" => 0.0, "rng" => 0.0,
 )
+
+# kg biogenic CO2 per MMBtu of renewable natural gas: 52.07, from 40 CFR 98 subpart C, table C-1, row "Biogas
+# (captured methane)". Upgraded RNG is near-pure methane, which we assume this row fits better than pipeline natural
+# gas's 53.06.
+const BIOGENIC_CO2_KG_PER_MMBTU = Dict("rng" => 52.07)
+
+# The fuel of the hydrogen units with each value of the option hydrogen_fuel
+const HYDROGEN_FUELS = ("hydrogen", "rng")
+
+"""
+    unit_co2(fuel, mmbtu) -> (fossil=, biogenic=)
+
+The fossil and the biogenic CO2 (t) of burning `mmbtu` MMBtu of `fuel`, from CO2_KG_PER_MMBTU and
+BIOGENIC_CO2_KG_PER_MMBTU.
+"""
+unit_co2(fuel, mmbtu) = (fossil=mmbtu * CO2_KG_PER_MMBTU[fuel] / 1000,
+                         biogenic=mmbtu * get(BIOGENIC_CO2_KG_PER_MMBTU, fuel, 0.0) / 1000)
 
 # Fuel burned in an hour (MMBtu) by a unit with heat rate `heat_rate` (MMBtu/MWh) and no-load fuel `no_load` (MMBtu/h)
 # producing `mw` MW; it burns the no-load fuel in every hour with output above 1e-6 MW
@@ -221,8 +239,8 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `unserved_by_bus.csv`: hourly MW of each Shed_<bus> unit with its bus and zone, rows with shedding only;
 - `unserved_summary.csv`: per NY zone and for the reference-bus slack, MWh, hours, peak MW and longest run of hours;
   `unserved_summary_neighbors.csv` (neighbors "nodes" only): the same per neighbor region;
-- `co2_by_unit.csv`: generation (MWh), fuel (MMBtu) and CO2 (t) per fossil or hydrogen unit;
-- `co2_hourly_by_zone.csv`: hourly CO2 (t) per zone.
+- `co2_by_unit.csv`: generation (MWh), fuel (MMBtu), fossil CO2 and biogenic CO2 (t) per fossil or hydrogen unit;
+- `co2_hourly_by_zone.csv`: hourly fossil CO2 (t) per zone.
 
 Keywords: `interface_ratio`, `line_ratio` (hourly rating ratios, as attached), `tie_caps` (hourly MW import/export
 caps), `tie_static` (source, import_mw, export_mw: the caps ties.csv shows when `tie_caps` is nothing), `shed_units`
@@ -396,18 +414,19 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
 
     # --- CO2 ---
     co2_unit = DataFrame(unit=String[], zone=String[], fuel=String[], generation_mwh=Float64[], fuel_mmbtu=Float64[],
-                         co2_t=Float64[])
+                         co2_t=Float64[], co2_biogenic_t=Float64[])
     co2_zone = DataFrame(DateTime=times)
     if thermal_units !== nothing && thermal !== nothing && nrow(thermal_units) > 0
         info = Dict(r.unit => r for r in eachrow(thermal_units))
         gen = filter(r -> haskey(info, r.name), thermal)
         for g in DataFrames.groupby(gen, :name)
             u = info[first(g.name)]
-            factor = get(CO2_KG_PER_MMBTU, u.fuel, missing)
-            ismissing(factor) && error("no CO2 factor for fuel $(u.fuel) ($(u.unit))")
+            haskey(CO2_KG_PER_MMBTU, u.fuel) || error("no CO2 factor for fuel $(u.fuel) ($(u.unit))")
             fuel = _fuel_mmbtu.(u.heat_rate, u.no_load, g.value)
-            co2 = fuel .* factor ./ 1000
-            push!(co2_unit, (u.unit, string(u.zone), u.fuel, sum(g.value), sum(fuel), sum(co2)))
+            emitted = unit_co2.(u.fuel, fuel)
+            co2 = getproperty.(emitted, :fossil)
+            push!(co2_unit, (u.unit, string(u.zone), u.fuel, sum(g.value), sum(fuel), sum(co2),
+                             sum(getproperty.(emitted, :biogenic))))
             z = string(u.zone)
             z in names(co2_zone) || (co2_zone[!, z] = zeros(length(times)))
             for (t, c) in zip(g.DateTime, co2)
@@ -425,8 +444,9 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         join(["$(c) $(round(sum(byzone[!, c]); digits=1)) MWh" for c in sort(neighbor_regions)], ", ")
     println("Network outputs in $(path): $(nrow(branches)) branches, $(ncol(zf) - 1) zone pairs; zonal shedding " *
             "$(round(shed_total; digits=1)) MWh; reference-bus unserved " *
-            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; CO2 " *
-            "$(round(sum(co2_unit.co2_t); digits=1)) t" * neighbor_shed)
+            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; fossil CO2 " *
+            "$(round(sum(co2_unit.co2_t); digits=1)) t, biogenic CO2 " *
+            "$(round(sum(co2_unit.co2_biogenic_t); digits=1)) t" * neighbor_shed)
     return
 end
 

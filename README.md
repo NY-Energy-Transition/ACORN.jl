@@ -154,7 +154,8 @@ activate .
 instantiate
 ```
 
-The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`.
+The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`, and those of
+`hydrogen_fuel`'s CO2 accounting with `julia --project=. tests/test_hydrogen_fuel.jl`.
 
 To install the Python packages (for preprocessing, the analysis scripts and the load model), run `uv sync`. It also
 installs the load model as the `ny_load_model` package. The Python tests run with `uv run --with pytest pytest tests`.
@@ -501,6 +502,11 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `results_detail`: `"zonal"` (default) or `"full"`. Every run writes `zonal.nc` (hourly results by zone),
   `unit_summary.csv` and ACORN's CSV files. `"full"` also writes PowerSimulations' own tables to `results.nc`, which
   `scripts/nodal_prices.py` needs; for a year of a 2040 portfolio, `results.nc` takes about 37 MB.
+- `hydrogen_fuel`: `"hydrogen"` (default) or `"rng"`, the fuel of New York's hydrogen units in the CO2 outputs. With
+  `"rng"` they burn renewable natural gas: `zonal.nc` and `co2_by_unit.csv` label their fuel `rng`, and their CO2, at
+  EPA's 52.07 kg/MMBtu for biogas, is biogenic, in `co2_biogenic_t` and not in `co2_t`. The dispatch is the same
+  either way. The neighbors' hydrogen units burn no fuel in the model, so the option does not touch them, and New
+  York's imports carry no RNG CO2.
 - `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM (as PJM_East and PJM_Rest) and IESO as
   load and generators on their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv`
   series, builds the links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv`
@@ -557,7 +563,7 @@ adoption.
 
 Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`, and a batch job's in
 `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`. Running a year again replaces its folder once the new run
-has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 4, which
+has written all its outputs. `docs/outputs.md` describes the layout and every file (results schema version 5, which
 `timing.json` records).
 
 Each year's results folder holds `zonal.nc`, the hourly results by zone, and `unit_summary.csv`, each unit's totals

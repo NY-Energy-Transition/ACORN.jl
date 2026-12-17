@@ -147,6 +147,9 @@ results_detail       = get(config, "results_detail", "zonal")
 flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
 # Days of the previous and the next year's series around the year (src/year_overlap.jl); 0 simulates the year alone
 overlap_days         = get(config, "overlap_days", 0)
+# The fuel of New York's hydrogen units in the CO2 outputs: "hydrogen" (no CO2) or "rng", renewable natural gas, whose
+# CO2 goes to co2_biogenic_t and co2_by_unit.csv's co2_biogenic_t, not co2_t. Dispatch is the same either way.
+hydrogen_fuel        = get(config, "hydrogen_fuel", "hydrogen")
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
 export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
@@ -165,6 +168,7 @@ tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" 
 neighbor_tie_caps in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\"")
 source_schedules in ("none", "fixed") || error("source_schedules must be \"none\" or \"fixed\"")
 results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
+hydrogen_fuel in HYDROGEN_FUELS || error("hydrogen_fuel must be \"hydrogen\" or \"rng\"")
 neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
 neighbor_nodes = neighbors_mode == "nodes"
 neighbor_nodes && haskey(config, "external_buses") && !external_buses &&
@@ -224,7 +228,7 @@ output_dir = ENV["OUTPUT_DIR"]
 # RESULTS_SCHEMA_VERSION). PowerSimulations works in a staging folder beside it, and the year's folder is replaced only
 # once every output is written, so a failed rerun keeps the earlier results and leaves the staging folder to inspect.
 # A folder that ACORN didn't write (no timing.json) stops the run here, before the system is built.
-const RESULTS_SCHEMA_VERSION = 4
+const RESULTS_SCHEMA_VERSION = 5
 year_output_dir = joinpath(output_dir, string(sim_year))
 staging_dir = joinpath(output_dir, ".$(sim_year).partial")
 if isdir(year_output_dir) && !isempty(readdir(year_output_dir)) && !isfile(joinpath(year_output_dir, "timing.json"))
@@ -637,11 +641,14 @@ for hg in eachrow(df_hydrogen)
     #println("  Added $(hg.name): $(hg.pmax) MW, pmin=$(round(hg.pmin; digits=1)) MW, ramp=$(round(ramp_rate; digits=1)) MW/h @ \$$(round(hg.hydrogen_heat_rate * hydrogen_fuel_price; digits=1))/MWh")
 end
 
-# Fuel-burning units for the CO2 outputs (heat rates in MMBtu/MWh and MMBtu/h; hydrogen has a zero CO2 factor)
+# Fuel-burning units for the CO2 outputs (heat rates in MMBtu/MWh and MMBtu/h; hydrogen and rng have a zero fossil CO2
+# factor)
 thermal_units = vcat(
-    DataFrame(unit=string.(df_thermal.Name), zone=string.(df_thermal.zone), fuel=string.(df_thermal.FuelType),
+    DataFrame(unit=string.(df_thermal.Name), zone=string.(df_thermal.zone),
+              fuel=replace(string.(df_thermal.FuelType), "hydrogen" => hydrogen_fuel),     # as unit_catalog
               heat_rate=Float64.(df_thermal.HeatRateLM_1), no_load=Float64.(df_thermal.HeatRateLM_0)),
-    DataFrame(unit=string.(df_hydrogen.name), zone=string.(df_hydrogen.zone), fuel=fill("hydrogen", nrow(df_hydrogen)),
+    DataFrame(unit=string.(df_hydrogen.name), zone=string.(df_hydrogen.zone),
+              fuel=fill(hydrogen_fuel, nrow(df_hydrogen)),
               heat_rate=Float64.(df_hydrogen.hydrogen_heat_rate), no_load=zeros(nrow(df_hydrogen))),
 )
 
@@ -852,7 +859,7 @@ unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_
     neighbor_units=neighbors === nothing ? nothing : neighbors.units,
     neighbor_thermal=neighbors === nothing ? nothing :
                      CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
-    neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable)
+    neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable, hydrogen_fuel)
 let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
     moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
     isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *
@@ -1279,6 +1286,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "monitored_branches" => monitored_branches, "monitored_branch_count" => length(monitored),
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
+                          "hydrogen_fuel" => hydrogen_fuel,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end

@@ -4,9 +4,10 @@ Usage: uv run python scripts/compare_runs.py label=<results dir> [label=<results
 
 Rows: the number of steps, the objective summed over steps (each step's objective covers its whole horizon, so with a
 48 h horizon and a 24 h interval every hour is counted about twice), run time, steps not solved to optimality,
-shedding by zone, New York's hydrogen generation by zone (co2_by_unit.csv) and its peak (zonal.nc, or for results
-written before schema version 3, the ThermalStandard units in results.nc whose names start with Hydrogen_), gas
-generation, CO2, imports and exports in total, imports per Source that imports, and the share curtailed by type. For a
+shedding by zone, New York's hydrogen generation by zone (co2_by_unit.csv, the units whose fuel is hydrogen or rng)
+and its peak (zonal.nc, or for results written before schema version 3, the ThermalStandard units in results.nc whose
+names start with Hydrogen_), gas generation, fossil CO2 and, for results with biogenic CO2 (schema version 5),
+biogenic CO2, imports and exports in total, imports per Source that imports, and the share curtailed by type. For a
 run with neighbors "nodes", the imports and exports include each region's hourly net flow into New York from
 neighbors.csv, and a row per region that imports; for PJM_East and PJM_Rest, a "PJM" row also gives the imports in
 their summed hourly net flow, which can be compared with the PJM row of a run from before PJM was split.
@@ -49,13 +50,15 @@ def summary(R):
     for z in u.index[u.unserved_mwh > 0]:
         r[f"shed {z}, MWh / h / peak MW"] = f"{u.unserved_mwh[z]:.0f} / {u.hours[z]} / {u.peak_mw[z]:.0f}"
     co2 = pd.read_csv(R / "co2_by_unit.csv")
-    h2 = co2[co2.fuel == "hydrogen"]
+    h2 = co2[co2.fuel.isin(["hydrogen", "rng"])]          # rng: hydrogen_fuel "rng"
     r["hydrogen, GWh"] = h2.generation_mwh.sum() / 1e3
     for z, g in h2.groupby("zone"):
         r[f"hydrogen {z}, GWh"] = g.generation_mwh.sum() / 1e3
     r["hydrogen peak, MW"] = hydrogen_peak(R)
     r["gas, GWh"] = co2[co2.fuel == "Natural Gas"].generation_mwh.sum() / 1e3
-    r["CO2, Mt"] = co2.co2_t.sum() / 1e6
+    r["fossil CO2, Mt"] = co2.co2_t.sum() / 1e6
+    if "co2_biogenic_t" in co2:
+        r["biogenic CO2, Mt"] = co2.co2_biogenic_t.sum() / 1e6
     ties = pd.read_csv(R / "ties.csv")
     r["imports, GWh"] = ties.import_mw.sum() / 1e3
     r["exports, GWh"] = ties.export_mw.sum() / 1e3

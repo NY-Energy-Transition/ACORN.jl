@@ -31,6 +31,21 @@
    },
    "synthetic_series": true
   },
+  "experiment_rng": {
+   "options": {
+    "transmission_ratings": "dynamic",
+    "tie_limits": "hourly",
+    "internal_interface_slack": false,
+    "interface_penalty": 5000,
+    "zonal_shedding": true,
+    "price_duals": true,
+    "thermal_formulation": "dispatch_no_min",
+    "source_reservation": false,
+    "results_detail": "full",
+    "hydrogen_fuel": "rng"
+   },
+   "synthetic_series": true
+  },
   "uc": {
    "options": {
     "thermal_formulation": "basic_uc"
