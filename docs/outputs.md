@@ -1,6 +1,6 @@
 # ACORN's outputs
 
-This document is the results schema, version 4. Each year's `timing.json` records the version in `schema_version`.
+This document is the results schema, version 5. Each year's `timing.json` records the version in `schema_version`.
 A change to the layout, a file's name or a column's name or meaning raises the version, and this document says what
 changed.
 
@@ -42,7 +42,7 @@ steps (below). Power is in MW and energy in MWh unless a column's name says othe
 | `zonal.nc` | always | | the hourly results by zone, below |
 | `unit_summary.csv` | always | unit | below |
 | `results.nc` | `results_detail: "full"` | | PowerSimulations' tables, below |
-| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `overlap` (below), `floors` (by region, `NY` for New York, the floor of each unit that has one as a fraction of its Pmax, from `output_floor` and `ny_output_floor`; null without `full_load_dispatch`), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `output_floor`, `ny_output_floor`, `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `branch_rating_interfaces` (the number of `BR_` interfaces in `interfaces.csv`), `monitored_branches` and `monitored_branch_count` (the number of monitored branches, counting each circuit of a parallel pair; every branch with `"all"`), `threads`, `time_limit` and `overlap_days`; results written before these fields and options were added lack them |
+| `timing.json` | always | | `schema_version`, `run_name`, `climate_scenario`, `year`, steps, horizon and interval, solver and MIP gap, build, execute and solve seconds, `objective_total`, `flexible_demand_shifted_mwh` (by component, the energy flexible demand moved out of its hour, earlier or later), `overlap` (below), `floors` (by region, `NY` for New York, the floor of each unit that has one as a fraction of its Pmax, from `output_floor` and `ny_output_floor`; null without `full_load_dispatch`), `peak_memory_gb` (the Julia process's peak resident memory, `Sys.maxrss()`, in GB of 2^30 bytes; results written before it was added lack it), `stage_seconds` and `stage_peak_memory_gb` (for `packages`, `system`, `build`, `execute` and `post_process`: each stage's own seconds, the first starting at the script's first line, and the process's peak memory up to the stage's end), `julia_threads`, `solver_package_version` (HiGHS.jl's or Gurobi.jl's), and the run's options, including `output_floor`, `ny_output_floor`, `results_detail`, `warm_start`, `branch_flow_limits`, `branch_formulation` (`StaticBranch` or `StaticBranchUnbounded`), `branch_rating_interfaces` (the number of `BR_` interfaces in `interfaces.csv`), `monitored_branches` and `monitored_branch_count` (the number of monitored branches, counting each circuit of a parallel pair; every branch with `"all"`), `threads`, `time_limit`, `overlap_days` and `hydrogen_fuel`; results written before these fields and options were added lack them |
 | `status.json` | always | | `run_status`, PowerSimulations' final status |
 | `simulation.log` | always | | PowerSimulations' log |
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
@@ -56,8 +56,8 @@ steps (below). Power is in MW and energy in MWh unless a column's name says othe
 | `unserved_summary.csv` | always | NY zone, plus one row for the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
 | `unserved_summary_neighbors.csv` | `neighbors: "nodes"` | neighbor region | as `unserved_summary.csv` |
 | `shed_units.csv` | `zonal_shedding` | shed unit | `unit`, `bus`, `zone`, `peak_load_mw` |
-| `co2_by_unit.csv` | always | fossil or hydrogen unit | `unit`, `zone`, `fuel`, `generation_mwh`, `fuel_mmbtu`, `co2_t` |
-| `co2_hourly_by_zone.csv` | always | hour | `DateTime`, then one column per zone: CO2 in tonnes |
+| `co2_by_unit.csv` | always | fossil or hydrogen unit | `unit`, `zone`, `fuel`, `generation_mwh`, `fuel_mmbtu`, `co2_t` (fossil CO2), `co2_biogenic_t` (biogenic CO2, from `hydrogen_fuel: "rng"`) |
+| `co2_hourly_by_zone.csv` | always | hour | `DateTime`, then one column per zone: fossil CO2 in tonnes |
 | `curtailment_by_unit.csv` | always | unit | `unit`, `type`, `zone`, `bus`, `pmax_mw`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
 | `curtailment_hourly.csv` | always | hour, zone and type | `DateTime`, `zone`, `type`, `available_mw`, `dispatched_mw`, `curtailed_mw` |
 | `curtailment_summary.csv` | always | zone and type | `zone`, `type`, `available_mwh`, `dispatched_mwh`, `curtailed_mwh`, `hours_curtailed`, `curtailed_share` |
@@ -98,7 +98,8 @@ shuffle filter. It writes the file in every run. It has these dimensions:
 - `storage_type`: `battery` (`storage_config.csv` and the neighbors' storage) and `pumped_hydro`
   (`pumped_config.csv`).
 - `fuel`: the `FuelType` labels of the units whose fuel is counted (see `unit_summary.csv`, below), as written in
-  `thermal_config.csv` (with NG counted as Natural Gas), and `hydrogen`.
+  `thermal_config.csv` (with NG counted as Natural Gas), and the hydrogen units' fuel: `hydrogen`, or `rng` with
+  `hydrogen_fuel: "rng"`.
 - `reserve`: the reserve products (`Reg_Up`, `Flex_Up`).
 - `interface`: the transmission interfaces.
 - `zone_pair`: each pair of zones joined by a branch or link, named `<from>-><to>` as the columns of `zone_flows.csv`,
@@ -166,15 +167,17 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   at the zone's buses are added.
 - `source_import_mw` and `source_export_mw` (time, zone; MW): imports from and exports to the Sources at the zone's
   buses, as in `ties.csv`.
-- `co2_t` (time, zone; t): CO2 emitted by the units whose fuel is counted (below); for New York's zones, as in
+- `co2_t` (time, zone; t): fossil CO2 emitted by the units whose fuel is counted (below); for New York's zones, as in
   `co2_hourly_by_zone.csv`, which leaves out the neighbor regions. The neighbor regions' CO2 is available only with
   `neighbors: "nodes"`. With `neighbors: "sources"`, ACORN counts no CO2 for the Sources' imports. Biomass CO2 is not
   counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
   and burn no fuel in the model.
+- `co2_biogenic_t` (time, zone; t): biogenic CO2. With `hydrogen_fuel: "rng"`, the hydrogen units burn renewable natural
+  gas, whose CO2, at natural gas's 53.06 kg/MMBtu, is here and not in `co2_t`; 0 otherwise.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
   output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
-  `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective does: the heat rate at
-  full output times output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
+  `co2_biogenic_t`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective
+  does: the heat rate at full output times output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
   (`ProductionCostExpression`): the fuel cost of fuel-burning units and the variable cost of the others.
 - `storage_cost_usd` (time, zone, storage_type; $): storage's discharge times `storage_discharge_cost`. This is
@@ -259,7 +262,7 @@ demand devices), with its totals over the simulated hours:
 - `generation_mwh`: output; for storage, its discharge;
 - `charge_mwh`: a storage unit's charging; 0 for the others;
 - `hours_running`: hours with output (for storage, discharge) above 0.001 MW;
-- `fuel_mmbtu` and `co2_t`: 0 for a unit whose fuel is not counted;
+- `fuel_mmbtu`, `co2_t` and `co2_biogenic_t` (fossil and biogenic CO2): 0 for a unit whose fuel is not counted;
 - `available_mwh` and `curtailed_mwh`: empty except for the curtailable types;
 - `cost_usd`: PowerSimulations' production cost; for storage, its discharge times `storage_discharge_cost`.
 
@@ -311,6 +314,11 @@ A batch job also writes `job.json`, `log.txt.gz`, and `DONE` or `FAILED` to its 
 CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tables as float32.
 
 ## Changes
+
+Version 5 adds the option `hydrogen_fuel`. `zonal.nc` gains `co2_biogenic_t`, and `co2_by_unit.csv` and
+`unit_summary.csv` gain a `co2_biogenic_t` column; `co2_t` and `co2_hourly_by_zone.csv` hold fossil CO2 only. With
+`hydrogen_fuel: "rng"`, the hydrogen units' fuel is `rng` and their CO2 is biogenic. With the default, `"hydrogen"`,
+the new variable and columns are 0 and the other outputs are as in version 4.
 
 Version 4 moves the ratings in the network data from the branches to interfaces of their own when
 `transmission_ratings` is `"static"`, `branch_flow_limits` is `"auto"` and `price_duals` is false. `BR_<branch>`

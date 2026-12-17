@@ -156,6 +156,8 @@ instantiate
 
 The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`.
 
+The tests of `hydrogen_fuel`'s CO2 accounting run with `julia --project=. tests/test_hydrogen_fuel.jl`.
+
 To install the Python packages (for preprocessing, the analysis scripts and the load model), run `uv sync`. It also
 installs the load model as the `ny_load_model` package. The Python tests run with `uv run --with pytest pytest tests`.
 
@@ -498,6 +500,10 @@ britols/sienna_ny's, except for the storage options (`storage_discharge_cost` an
 - `results_detail`: `"zonal"` (default) or `"full"`. Every run writes `zonal.nc` (hourly results by zone),
   `unit_summary.csv` and ACORN's CSV files. `"full"` also writes PowerSimulations' own tables to `results.nc`, which
   `scripts/nodal_prices.py` needs; for a year of a 2040 portfolio, `results.nc` takes about 37 MB.
+- `hydrogen_fuel`: `"hydrogen"` (default) or `"rng"`, the fuel of the hydrogen units, New York's and the neighbors', in
+  the CO2 outputs. With `"rng"` they burn renewable natural gas: `zonal.nc` and `co2_by_unit.csv` label their fuel
+  `rng`, and their CO2, at natural gas's 53.06 kg/MMBtu, is biogenic, in `co2_biogenic_t` and not in `co2_t`. The
+  dispatch is the same either way.
 - `neighbors`: `"sources"` (default) or `"nodes"`. `"nodes"` builds ISO-NE, PJM (as PJM_East and PJM_Rest) and IESO as
   load and generators on their external buses, from the tables in `config/neighbors/` and the `neighbor_*_<YEAR>.csv`
   series, builds the links in `config/grid/hvdc_config.csv`, and keeps only the HQ rows of `external_interconnects.csv`

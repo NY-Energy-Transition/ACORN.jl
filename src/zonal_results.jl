@@ -69,7 +69,8 @@ generation_types(catalog) = vcat(GENERATION_TYPES, filter(t -> t in catalog.type
 
 """
     unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
-                 neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
+                 neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing,
+                 hydrogen_fuel="hydrogen")
 
 One row per unit that the model dispatches, from the tables that build them (config/gen and, with neighbors "nodes",
 `neighbor_units` and `neighbor_renewable` from build_neighbors! and config/neighbors/thermal_config.csv): `unit`,
@@ -78,13 +79,18 @@ One row per unit that the model dispatches, from the tables that build them (con
 `heat_rate` (MMBtu/MWh) and `no_load` (MMBtu/h). A wind unit's type comes from wind_type; a neighbor's merged wind or
 solar unit, whose `technology` is its kind (merge_by_bus), has the type `wind` or `solar`. Fuel is counted for New
 York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units with a
-`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. The Shed_
+`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. The
+hydrogen units' fuel, New York's and the neighbors', is `hydrogen_fuel`: "hydrogen", or "rng" for renewable natural
+gas, whose CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU). The Shed_
 units, the Sources and the flexible demand devices are not units here. Stops with an error, before the simulation
 starts, if a unit name repeats, wind_type gives no type for a wind unit, or a counted fuel has no CO2 factor in
 CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
-                      neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing)
+                      neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing,
+                      hydrogen_fuel="hydrogen")
+    hydrogen_fuel in HYDROGEN_FUELS ||
+        error("hydrogen_fuel must be one of $(join(repr.(HYDROGEN_FUELS), ", ")), not $(repr(hydrogen_fuel))")
     cat = DataFrame(unit=String[], type=String[], zone=String[], bus=Int[], capacity_mw=Float64[], fuel=String[],
                     heat_rate=Float64[], no_load=Float64[])
     add!(unit, type, zone, bus, cap; fuel="", heat_rate=0.0, no_load=0.0) =
@@ -162,6 +168,7 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
                   "CO2_KG_PER_MMBTU in src/post_process.jl")
     end
     cat.fuel[cat.fuel .== "NG"] .= "Natural Gas"      # one fuel, two labels in thermal_config.csv
+    cat.fuel[cat.fuel .== "hydrogen"] .= hydrogen_fuel
     return cat
 end
 
@@ -360,19 +367,23 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
     fi = Dict(f => i for (i, f) in enumerate(fuels))
     burner = Dict(r.unit => r for r in eachrow(burners))
     fuel = zeros(nt, nz, length(fuels))
-    co2 = zeros(nt, nz)
+    co2, co2_biogenic = zeros(nt, nz), zeros(nt, nz)
     for (t, n, v) in zip(thermal.DateTime, thermal.name, thermal.value)
         haskey(burner, n) || continue
         u = burner[n]
         mmbtu = _fuel_mmbtu(u.heat_rate, u.no_load, v)
+        emitted = unit_co2(u.fuel, mmbtu)
         fuel[pos[t], zi[u.zone], fi[u.fuel]] += mmbtu
-        co2[pos[t], zi[u.zone]] += mmbtu * CO2_KG_PER_MMBTU[u.fuel] / 1000
+        co2[pos[t], zi[u.zone]] += emitted.fossil
+        co2_biogenic[pos[t], zi[u.zone]] += emitted.biogenic
     end
     burn = filter(r -> haskey(burner, r.name), thermal)
     burn.fuel = [_fuel_mmbtu(burner[n].heat_rate, burner[n].no_load, v) for (n, v) in zip(burn.name, burn.value)]
-    burn.co2 = [f * CO2_KG_PER_MMBTU[burner[n].fuel] / 1000 for (n, f) in zip(burn.name, burn.fuel)]
+    burn.co2 = [unit_co2(burner[n].fuel, f).fossil for (n, f) in zip(burn.name, burn.fuel)]
+    burn.co2_biogenic = [unit_co2(burner[n].fuel, f).biogenic for (n, f) in zip(burn.name, burn.fuel)]
     fuel_total = _totals(DataFrames.select(burn, :name, :fuel => :value))
     co2_total = _totals(DataFrames.select(burn, :name, :co2 => :value))
+    co2_biogenic_total = _totals(DataFrames.select(burn, :name, :co2_biogenic => :value))
     burn = nothing
 
     # --- production cost ---
@@ -586,7 +597,8 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
         put("export_mw", exports, tz, "MW", "flow out of the zone to other zones, regions and Sources")
         put("source_import_mw", source_import, tz, "MW", "imports from the Sources at the zone's buses")
         put("source_export_mw", source_export, tz, "MW", "exports to the Sources at the zone's buses")
-        put("co2_t", co2, tz, "t", "CO2 emitted in the hour")
+        put("co2_t", co2, tz, "t", "fossil CO2 emitted in the hour")
+        put("co2_biogenic_t", co2_biogenic, tz, "t", "biogenic CO2 emitted in the hour")
         put("fuel_mmbtu", fuel, ("time", "zone", "fuel"), "MMBtu", "fuel burned in the hour")
         put("production_cost_usd", cost, tzt, "USD", "production cost in the hour (PowerSimulations' objective terms)")
         put("storage_cost_usd", storage_cost, tzs, "USD", "storage discharge cost in the hour")
@@ -615,6 +627,7 @@ function export_zonal_results(res, sys, path; catalog, ny_zones, load_stages, fl
     summary.hours_running = [get(hours_on, u, 0) for u in summary.unit]
     summary.fuel_mmbtu = [get(fuel_total, u, 0.0) for u in summary.unit]
     summary.co2_t = [get(co2_total, u, 0.0) for u in summary.unit]
+    summary.co2_biogenic_t = [get(co2_biogenic_total, u, 0.0) for u in summary.unit]
     summary.available_mwh = [u in curt_ok ? get(avail_total, u, 0.0) : missing for u in summary.unit]
     summary.curtailed_mwh = [u in curt_ok ? get(curt_total, u, 0.0) : missing for u in summary.unit]
     summary.cost_usd = [r.type in STORAGE_TYPES ? summary.generation_mwh[i] * storage_discharge_cost :
