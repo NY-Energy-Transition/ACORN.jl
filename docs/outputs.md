@@ -68,6 +68,9 @@ steps (below). Power is in MW and energy in MWh unless a column's name says othe
 | `ptdf.csv` | `price_duals` | branch | `branch`, then one column per bus number: the branch's PTDF |
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |
 
+After a run, `scripts/co2_attribution.jl` adds `co2_summary.csv`, `co2_hourly.csv` and `co2_accounting.csv` to the
+year's folder (below).
+
 In `timing.json`, `steps` is the number of the year's steps (the window's), and `objective_total` and
 `flexible_demand_shifted_mwh` cover only those steps; `execute_seconds` and `solve_seconds_total` include the warm-up
 steps. Its `overlap` holds `days` (`overlap_days`), `previous_year` and `next_year` (the neighboring years whose series
@@ -310,64 +313,157 @@ array as (component × time), since NCDatasets reverses the file's dimension ord
 A batch job also writes `job.json`, `log.txt.gz`, and `DONE` or `FAILED` to its folder (`batch/README.md`), gzips the
 CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tables as float32.
 
-## co2_summary.csv and co2_hourly.csv
+## co2_summary.csv, co2_hourly.csv and co2_accounting.csv
 
-The run does not write these two files. `scripts/co2_attribution.jl <results dir> ...` reads a year's `zonal.nc` and
-writes them beside it, so they do not change the results schema. They split the CO2 embodied in New York's consumption
-into the CO2 of New York's own units and the CO2 of its imports, and follow what New York's exports carry away.
+The run does not write these three files, so they do not change the results schema.
+`julia --project=. scripts/co2_attribution.jl <year folder> ...` reads a year's `zonal.nc` and writes them beside it.
+They split the emissions embodied in New York's consumption into those of New York's own units and those of its
+imports, follow what New York's exports carry away, and give New York's emissions under several accounting
+conventions. With `--upstream <csv>` the script takes upstream emission factors by fuel (columns `fuel`,
+`co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`); with `--conventions <csv>` it replaces the default conventions with the
+table's (below).
 
-The attribution uses average intensities, not flow tracing. In a meshed network, power from a generator does not take
-a path to a load that can be singled out, so any assignment of flows to paths is a convention, and the zone-to-zone net
-flows in `zonal.nc` hide loop flows besides. Instead, New York is one pool in each hour:
+### The attribution
 
-- **Supply:** the generation of its zones' units (`generation_mw` over every type), its storage discharge, and its
-  imports. **Demand:** its served load (`load_after_flex_mw` - `unserved_mw`), its storage charging, and its exports.
-- **Partners:** each neighbor region, or external area, joined to New York by a branch or link. A partner's net flow
-  into New York is `flow_mw` summed over the zone pairs that join it to a New York zone; the positive part is an import
-  and the negative part an export. Imports carry the partner's own intensity in the hour, `co2_t` over `generation_mw`,
-  without its storage. Power that the partner itself imported is not followed further.
-- **Sources:** one more partner, from `source_import_mw` and `source_export_mw` summed over New York's zones, at
-  0 t/MWh. With `neighbors: "nodes"` it is Hydro-Québec, `HQ`. With `"sources"` it is `Sources`, and since the model has
-  no units behind them, their CO2 is not modeled: `co2_summary.csv` gives their MWh and `sources_co2` says "not
-  modeled".
-- **Intensity:** x(t) = (CO2 of New York's units + CO2 released by storage + the sum over partners of imports times
-  their intensity) / (generation + storage discharge + imports). Served load, charging and exports each carry x(t).
-- **Storage:** New York's storage is one stock per storage type, holding energy and the CO2 embodied in it. Charging
-  adds its MWh times x(t). Discharging releases the share of the stock that it draws from the energy stored at the start
-  of the hour, (discharge / 0.92) / stored energy for batteries and (discharge / 0.866) / stored energy for pumped hydro
-  (the efficiencies the model builds). Losses keep their CO2 in the stock, so CO2 leaves the stock only by discharge.
-  The energy stored at the start of the year takes New York's intensity in the first hour, the x(1) at which that
-  hour's discharge carries the stock's own intensity; its CO2 is the origin `initial_storage`.
-- **Origins:** New York's own CO2 is `NY`; each partner's imported CO2 carries the partner's name.
+The attribution treats New York as one pool in each hour: every MWh that leaves the pool carries the pool's
+intensity, x(t), whatever unit, import or storage discharge supplied it. This is flow tracing's proportional-sharing
+assumption applied to New York as a whole rather than to each bus. Imports from a partner carry the partner's own
+production intensity in the hour; power that the partner itself imported is not followed further.
 
-The attribution is an average, not a marginal, measure: it says whose CO2 New York's consumption embodies, not how a
-change in New York changes the neighbors' emissions. Comparing the neighbors' production CO2 between runs answers the
-second question, and an analysis script does that from these files. `ACORN.regional_co2` (`src/regional_co2.jl`) takes
-plain hourly arrays for one region and its partners, so the same attribution applies to any simulation's results;
-`ACORN.regional_co2_results` (`src/regional_co2_results.jl`) builds those arrays from `zonal.nc`.
+The pool is New York's zones and the transit areas: the zones outside New York with no generation and no load in any
+hour, such as the external areas of a run with `external_buses`, which only pass power on. In each hour,
 
-`co2_summary.csv` has one row, with totals over the year's hours in tonnes unless the column says otherwise:
+```
+supply = generation + storage discharge + imports
+demand = served load + storage charging + exports + excess
+```
+
+where generation is `generation_mw` summed over types and served load is `load_after_flex_mw` - `unserved_mw`. When
+the reference zone is in New York, the reference bus's unserved slack comes off the served load and its excess slack
+leaves the pool as excess.
+
+Every other zone or region joined to the pool by a branch or link is a partner. A partner's net flow into the pool is
+`flow_mw` summed over the zone pairs that join it to the pool; the positive part is an import and the negative part an
+export. A partner's intensity in an hour is its units' emissions over their generation, without its storage.
+
+The Sources are one more partner, from `source_import_mw` and `source_export_mw` summed over the pool, at 0. With
+`neighbors: "nodes"` (read from `timing.json`) this partner is Hydro-Québec, `HQ`. With `"sources"` it is `Sources`;
+the model has no units behind them, so their emissions are not modeled, and `co2_summary.csv` gives their MWh with
+`sources_emissions` "not modeled".
+
+The pool's intensity is
+
+```
+x(t) = (emissions of New York's units + emissions of storage discharge
+        + sum over partners of imports × partner intensity) / supply
+```
+
+and served load, exports, excess and storage charging each carry x(t). In an hour with no supply, the hour's emissions
+are counted as unattributed.
+
+New York's storage is one stock per storage type, holding energy and the emissions embodied in it. Charging adds its
+MWh times x(t). Discharge takes from the stock the same share of its emissions as of its energy:
+
+```
+share taken = (discharge / η) / energy stored at the start of the hour
+```
+
+with η 0.92 for batteries and 0.866 for pumped hydro, the efficiencies the model builds. The emissions of the energy
+lost in charging stay in the stock, and those of the energy lost in discharging enter the pool with the discharge, so
+emissions leave the stock only by discharge. The energy stored at the start of the first hour is assigned that hour's
+intensity of New York's units and imports:
+
+```
+(emissions of New York's units + sum over partners of imports × partner intensity) / (generation + imports)
+```
+
+The script stops with an error if a stock's energy differs from its charging and discharging at these efficiencies by
+more than 1 MWh in an hour, since the efficiencies would then not be the model's.
+
+The emissions are tagged by origin: New York's units (`NY`), each partner (by its name), and the storage stock at the
+start (`initial_storage`).
+
+The attribution is an average, not a marginal, measure: it says whose emissions New York's consumption embodies, not
+how a change in New York changes the neighbors' emissions. Comparing `production_<component>_<region>_t` between two
+runs with `neighbors: "nodes"` gives that change. `ACORN.regional_co2` (`src/regional_co2.jl`) takes plain hourly
+arrays for one region and its partners, so it can be applied to other simulations' results that give these series;
+`ACORN.regional_co2_results` (`src/regional_co2_results.jl`) builds the arrays from `zonal.nc`.
+
+### Components and conventions
+
+The attribution carries six physical components, each in tonnes of its gas:
+
+| Component | Emissions |
+|---|---|
+| `fossil_co2` | stack CO2, `co2_t` |
+| `biogenic_co2` | biogenic stack CO2, `co2_biogenic_t` (0 in results without it) |
+| `ch4`, `n2o` | stack CH4 and N2O: `fuel_mmbtu` times the factors of 40 CFR 98 subpart C, table C-2 |
+| `upstream_co2`, `upstream_ch4` | CO2 and CH4 emitted before the stack: `fuel_mmbtu` times the `--upstream` factors (0 without them) |
+
+The neighbors' fuel goes through the same factors, so each partner's imports carry its own CH4, N2O and upstream
+emissions. The components stay separate because every accounting convention is a weighted sum of them, so one pass of
+the attribution gives every convention's emissions, by origin.
+
+A convention gives a `scope`, `production` (New York's units only, the source-based coverage of RGGI) or
+`consumption` (New York's served load, imports included); a `gwp_horizon` of 20 or 100 years; and whether biogenic CO2
+(`biogenic_co2`), upstream emissions (`upstream`) and CH4 and N2O (`ch4_n2o`) count, as `true` or `false`. Its CO2e
+weights fossil CO2 by 1, biogenic and upstream CO2 by 1 or 0, and CH4 and N2O by their global warming potentials or 0.
+The potentials are IPCC AR5's (table 8.7): CH4 84 and N2O 264 over 20 years, the values in 6 NYCRR Part 496, and CH4
+28 and N2O 265 over 100 years. The default conventions are:
+
+| Convention | Scope | GWP horizon | Biogenic CO2 | Upstream | CH4 and N2O |
+|---|---|---|---|---|---|
+| `study` | consumption | 100 | yes | no | yes |
+| `clcpa_2026` | consumption | 100 | no | no | yes |
+| `clcpa_2019` | consumption | 20 | no | yes | yes |
+| `co2_stack` | consumption | 100 | no | no | no |
+| `source_based` | production | 100 | no | no | no |
+
+The 2026 amendments to the CLCPA (signed 26 May 2026) moved New York to a 100-year GWP and left out the out-of-state
+upstream emissions of imported fossil fuels; `clcpa_2019` keeps the original law's 20-year GWP and upstream emissions,
+which count only when `--upstream` gives factors. Both CLCPA conventions leave biogenic CO2 out, and `study` counts it.
+The model does not split upstream emissions between New York and other states, and New York produces little of the
+fuel it burns, so `clcpa_2026` counts none. A `--conventions` file has the columns `name`, `scope`, `gwp_horizon`,
+`biogenic_co2`, `upstream` and `ch4_n2o`, one convention per row.
+
+### The files
+
+`co2_accounting.csv` has one row per convention, in the table's order; the script prints the first, `study` by
+default:
+
+| Columns | Meaning |
+|---|---|
+| `convention`, `scope`, `gwp_horizon`, `biogenic_co2`, `upstream`, `ch4_n2o` | the convention |
+| `co2e_t` | its total over the hours, in t CO2e: New York's production with scope `production`, its consumption with `consumption` |
+| `external_co2e_t`, `external_share` | the partners' part of `co2e_t`, in tonnes and as a fraction of it (0 with scope `production`) |
+| `ny_production_co2e_t`, `ny_consumption_co2e_t`, `ny_consumption_co2e_from_<origin>_t` | New York's production, and its consumption in all and by origin, with the convention's weights whatever its scope |
+
+`co2_summary.csv` has one row, with totals over the hours in `zonal.nc`. Each `<c>` below is one of the six
+components, in tonnes of its gas:
 
 | Columns | Meaning |
 |---|---|
 | `hours` | the hours in `zonal.nc` |
-| `ny_production_co2_t`, `production_co2_<region>_t` | CO2 of New York's units and of each other zone's or region's units |
 | `ny_generation_mwh`, `ny_served_load_mwh` | New York's generation (without storage) and served load |
-| `import_<partner>_mwh`, `export_<partner>_mwh`, `imported_co2_<partner>_t` | each partner's imports and exports, and the CO2 its imports carry |
-| `sources_co2` | "not modeled" with `neighbors: "sources"`; "0 (HQ)" with `"nodes"` |
-| `ny_consumption_co2_t`, `ny_consumption_co2_from_<origin>_t` | CO2 embodied in New York's served load, in all and by origin |
-| `ny_consumption_external_co2_t`, `ny_consumption_external_share` | the partners' part of it, in tonnes and as a share |
-| `ny_co2_exported_t` | New York's own CO2 in its exports, consumed outside New York |
-| `exported_co2_to_<partner>_t` | CO2 of every origin in the exports to each partner |
-| `storage_co2_start_t`, `storage_co2_end_t`, `storage_co2_change_from_<origin>_t` | storage's CO2 stock at the start and end, and its change by origin |
-| `excess_co2_t`, `unattributed_co2_t` | CO2 in the reference bus's excess slack (when the reference zone is in New York), and in hours with no supply |
-| `conservation_residual_t` | New York's CO2 plus imported CO2, less consumption, exports, excess, unattributed CO2 and the change in the stock; close to 0 |
+| `import_<partner>_mwh`, `export_<partner>_mwh` | each partner's imports and exports |
+| `sources_emissions` | "not modeled" with `neighbors: "sources"`; "0 (HQ)" with `"nodes"` |
+| `upstream` | the upstream factors, `<fuel>=<kg CO2>,<kg CH4>` per MMBtu, or "none" |
+| `ny_production_<c>_t`, `production_<c>_<region>_t` | emissions of New York's units and of each other zone's or region's units |
+| `imported_<c>_<partner>_t` | the emissions each partner's imports carry |
+| `ny_consumption_<c>_t`, `ny_consumption_<c>_from_<origin>_t` | emissions embodied in New York's served load, in all and by origin |
+| `ny_consumption_<c>_external_t`, `ny_consumption_<c>_external_share` | the partners' part of them, in tonnes and as a fraction of the total |
+| `ny_<c>_exported_t` | New York's own emissions in its exports to all partners |
+| `exported_<c>_to_<partner>_t` | emissions of every origin in the exports to each partner |
+| `storage_<c>_start_t`, `storage_<c>_end_t`, `storage_<c>_change_from_<origin>_t` | the storage stock's emissions at the start and end, and their change by origin |
+| `excess_<c>_t`, `unattributed_<c>_t` | emissions in the reference bus's excess slack (when the reference zone is in New York), and in hours with no supply |
+| `conservation_residual_<c>_t` | New York's emissions plus the imported emissions, less consumption, exports, excess, unattributed emissions and the change in the stock; close to 0 |
 | `max_balance_residual_mw`, `max_storage_energy_residual_mwh` | the largest hourly imbalance of New York's pool, and of a stock's energy against its charging and discharging |
 
-`co2_hourly.csv` has one row per hour: `DateTime`, `ny_intensity_t_per_mwh` (x(t)), `ny_served_load_mw`,
-`ny_consumption_co2_t` and `consumption_co2_from_<origin>_t`, each partner's `import_<partner>_mw`,
-`export_<partner>_mw` and `intensity_<partner>_t_per_mwh`, and `storage_co2_<type>_t`, each stock's CO2 at the end of
-the hour.
+`co2_hourly.csv` has one row per hour: `DateTime`, `ny_served_load_mw`, each partner's `ny_import_<partner>_mw` and
+`ny_export_<partner>_mw`, and for `fossil_co2`, `ch4` and `n2o` (with `biogenic_co2` when `zonal.nc` has
+`co2_biogenic_t`, and the upstream gases when `--upstream` gives them factors): `ny_intensity_<c>_t_per_mwh` (x(t)),
+`ny_consumption_<c>_t` and `ny_consumption_<c>_from_<origin>_t`, each partner's `intensity_<c>_<partner>_t_per_mwh`,
+and `ny_storage_<c>_<type>_t`, each stock's emissions at the end of the hour.
 
 ## Changes
 

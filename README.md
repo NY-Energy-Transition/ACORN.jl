@@ -154,8 +154,8 @@ activate .
 instantiate
 ```
 
-The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`, and those of the CO2
-attribution with `julia --project=. tests/test_regional_co2.jl`.
+The tests of `full_load_dispatch`'s floors run with `julia --project=. tests/test_floors.jl`, and those of the
+emissions attribution with `julia --project=. tests/test_regional_co2.jl`.
 
 To install the Python packages (for preprocessing, the analysis scripts and the load model), run `uv sync`. It also
 installs the load model as the `ny_load_model` package. The Python tests run with `uv run --with pytest pytest tests`.
@@ -580,10 +580,10 @@ with type `behind_meter` in `curtailment_hourly.csv` and `curtailment_summary.cs
 `scripts/plot_zone_flows.py` draws a week of zone-to-zone flows. For comparing results folders,
 `scripts/compare_runs.py` gives yearly totals side by side, `scripts/shed_compare.py` lists shedding events by zone
 and the interfaces at a limit during shedding, and `scripts/pockets.py` finds the groups of zones that binding limits
-(interfaces and branch ratings) cut off from each other. `scripts/co2_attribution.jl` splits the CO2 embodied in New
-York's consumption into its own units' CO2 and its imports', from average intensities, and writes `co2_summary.csv`
-and `co2_hourly.csv` beside a year's `zonal.nc` (`docs/outputs.md`). Each script's docstring or header gives its
-usage.
+(interfaces and branch ratings) cut off from each other. `scripts/co2_attribution.jl` splits the emissions embodied in
+New York's consumption into its own units' and its imports', from average intensities, gives New York's emissions
+under several accounting conventions, and writes `co2_summary.csv`, `co2_hourly.csv` and `co2_accounting.csv` beside
+a year's `zonal.nc` (`docs/outputs.md`). Each script's docstring or header gives its usage.
 
 `batch/` runs sets of jobs on Hopper (the Srikrishnan lab's SLURM cluster), Spiedie (Binghamton) and AWS Batch
 (see `batch/README.md`); `scripts/hopper/` holds the one-off Hopper scripts for line ratings and timing.
