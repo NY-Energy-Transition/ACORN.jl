@@ -116,11 +116,11 @@ Each unit's generation type comes from the table that builds it. For a thermal u
   writes them) or `UnitType` Nuclear;
 - `hydrogen`: `hydrogen_config.csv`, and a neighbor's thermal unit with `FuelType` Hydrogen;
 - `coal`: `FuelType` Coal;
-- `gas_oil_steam`: `UnitType` Steam Turbine burning natural gas (`FuelType` Natural Gas or NG) or oil (Fuel Oil 2,
-  Fuel Oil 6 or Kerosene);
+- `gas_oil_steam`: `UnitType` Steam Turbine burning natural gas (`FuelType` Natural Gas or NG), renewable natural gas
+  (rng) or oil (Fuel Oil 2, Fuel Oil 6 or Kerosene);
 - `oil`: any other unit burning oil;
-- `gas_cc`: natural gas, `UnitType` Combined Cycle;
-- `gas_ct`: natural gas, `UnitType` Combustion Turbine, Jet Engine or Internal Combustion;
+- `gas_cc`: natural gas or renewable natural gas (`FuelType` rng), `UnitType` Combined Cycle;
+- `gas_ct`: natural gas or renewable natural gas, `UnitType` Combustion Turbine, Jet Engine or Internal Combustion;
 - `other_thermal`: any other thermal unit;
 - `hydro`: large hydro (the rows of `hydro_config.csv` that are not `is_small`), and the neighbors' hydro;
 - `wind_onshore` and `wind_offshore`: New York's wind (`wind_config.csv`) and the neighbors' (the `wind` rows of
@@ -173,12 +173,13 @@ Each array holds one value per hour. The arrays, with their dimensions and units
 - `co2_t` (time, zone; t): fossil CO2 emitted by the units whose fuel is counted (below); for New York's zones, as in
   `co2_hourly_by_zone.csv`, which leaves out the neighbor regions. The neighbor regions' CO2 is available only with
   `neighbors: "nodes"`. With `neighbors: "sources"`, ACORN counts no CO2 for the Sources' imports. Biomass CO2 is not
-  counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
-  and burn no fuel in the model.
-- `co2_biogenic_t` (time, zone; t): biogenic CO2. With `hydrogen_fuel: "rng"`, New York's hydrogen units burn renewable
-  natural gas, whose CO2 is here and not in `co2_t`; 0 otherwise. Its factor is 52.07 kg/MMBtu, the row "Biogas
-  (captured methane)" of 40 CFR 98 subpart C, table C-1: upgraded RNG is near-pure methane, which we assume this row
-  fits better than pipeline natural gas's 53.06.
+  counted: New York's tables hold no biomass units, and `CO2_KG_PER_MMBTU` has no factor for the neighbors' biomass
+  units.
+- `co2_biogenic_t` (time, zone; t): the CO2 from renewable natural gas, which is biogenic and not in `co2_t`; 0 in
+  zones without such units. Renewable natural gas is the fuel of the neighbors' units with `FuelType` rng and, with
+  `hydrogen_fuel: "rng"`, of the hydrogen units, New York's and the neighbors'. Its factor is 52.07 kg/MMBtu, the row
+  "Biogas (captured methane)" of 40 CFR 98 subpart C, table C-1: upgraded RNG is near-pure methane, which we assume
+  this row fits better than pipeline natural gas's 53.06.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
   output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
   `co2_biogenic_t`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective
@@ -272,10 +273,14 @@ demand devices), with its totals over the simulated hours:
 - `cost_usd`: PowerSimulations' production cost; for storage, its discharge times `storage_discharge_cost`.
 
 Fuel is counted for New York's thermal and hydrogen units, as in `co2_by_unit.csv`, and for the neighbors' thermal
-units with a `fuel_price_column` and a fuel that `CO2_KG_PER_MMBTU` (`src/post_process.jl`) lists; the run warns about
-the others. genx-tools gives the neighbors' gas and coal units a fuel price column. The neighbors' units with a
-constant marginal cost (`COST_1`: nuclear, biomass and hydrogen, as genx-tools writes them) burn no fuel in the model,
-so neither `zonal.nc` nor `unit_summary.csv` counts fuel or CO2 for them.
+units with a fuel that `CO2_KG_PER_MMBTU` (`src/post_process.jl`) lists and either a `fuel_price_column` or, with a
+constant marginal cost (`COST_1`), a positive `HeatRateLM_1`; the run warns about priced units with other fuels.
+genx-tools gives the neighbors' gas and coal units a fuel price column. It gives its hydrogen units (`FuelType`
+Hydrogen, counted as `hydrogen`) and the turbines it adds to burn renewable natural gas (`FuelType` rng) a constant
+cost and a heat rate, so their fuel is counted. `hydrogen_fuel` sets the hydrogen units' fuel, New York's and the
+neighbors' alike. The neighbors' other units with a constant cost, nuclear and biomass, also have a heat rate, but
+`CO2_KG_PER_MMBTU` lists neither Uranium nor Biomass, so neither `zonal.nc` nor `unit_summary.csv` counts fuel or CO2
+for them.
 
 ## results.nc
 
