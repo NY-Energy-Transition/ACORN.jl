@@ -3,7 +3,8 @@ ACORN: an hourly production-cost model of New York's grid, built on Sienna (Powe
 
 For now the package runs the model script `src/FULL_SIMULATION.jl` (`run_script`), holds the thermal formulation
 `ThermalFullLoadDispatch` and attributes the emissions of New York's consumption in a run's results under several
-accounting conventions (`regional_co2`, `regional_co2_results`, `co2_accounting`); docs/package.md sets the order in which the script's parts become the package's functions.
+accounting conventions (`regional_co2`, `regional_co2_results`, `co2_accounting`); docs/package.md sets the order
+in which the script's parts become the package's functions.
 """
 module ACORN
 

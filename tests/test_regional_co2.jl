@@ -154,8 +154,8 @@ end
     # Charging or discharging below -1e-6 MW is an error; a solver's smaller negatives are not
     @test_throws ArgumentError regional_co2(col(1), col(1), col(1); none(1)...,
                                             storage=[StorageStock(col(-1e-3), col(0), col(0), 0.9, 0.9)])
-    @test regional_co2(col(1), col(1), col(1); none(1)...,
-                       storage=[StorageStock(col(-1e-7), col(0), col(0), 0.9, 0.9)]).balance_residual_mw[1] ≈ 0 atol = 1e-6
+    tiny = StorageStock(col(-1e-7), col(0), col(0), 0.9, 0.9)
+    @test regional_co2(col(1), col(1), col(1); none(1)..., storage=[tiny]).balance_residual_mw[1] ≈ 0 atol = 1e-6
 end
 
 # A two-hour zonal.nc with New York's zones A and K (K the reference zone), a transit area X and two neighbors, IESO
@@ -261,27 +261,55 @@ end
 
     # The conventions: weighted sums of the components
     acc = ACORN.co2_accounting(res)
-    @test acc.convention == ["study", "clcpa_2026", "clcpa_2019", "co2_stack", "source_based"]
+    @test acc.convention == ["study", "clcpa_2026", "clcpa_2019", "clcpa_2019_net", "co2_stack", "source_based"]
     cons(c) = sum(res.by_component[c].consumption_co2_t)
     @test acc[1, :co2e_t] ≈ cons("fossil_co2") + cons("biogenic_co2") + 28 * cons("ch4") + 265 * cons("n2o")
     @test acc[2, :co2e_t] ≈ cons("fossil_co2") + 28 * cons("ch4") + 265 * cons("n2o")
-    @test acc[3, :co2e_t] ≈ cons("fossil_co2") + 84 * cons("ch4") + 264 * cons("n2o") + cons("upstream_co2") +
-                            84 * cons("upstream_ch4")
-    @test acc[4, :co2e_t] ≈ cons("fossil_co2")
-    @test acc[5, :co2e_t] ≈ 157.5
-    @test acc[5, :external_co2e_t] == 0
-    @test acc[4, :external_co2e_t] ≈ 180 * 4 / 220 + 95 * 10 / 145
+    gross_2019 = cons("fossil_co2") + cons("biogenic_co2") + 84 * cons("ch4") + 264 * cons("n2o") +
+                 cons("upstream_co2") + 84 * cons("upstream_ch4")
+    @test acc[3, :co2e_t] ≈ gross_2019
+    @test acc[4, :co2e_t] ≈ gross_2019 - cons("biogenic_co2")
+    @test cons("biogenic_co2") > 0
+    @test acc[5, :co2e_t] ≈ cons("fossil_co2")
+    @test acc[6, :co2e_t] ≈ 157.5
+    @test acc[6, :external_co2e_t] == 0
+    @test acc[5, :external_co2e_t] ≈ 180 * 4 / 220 + 95 * 10 / 145
     @test acc[1, :ny_consumption_co2e_from_IESO_t] ≈
           sum(w * sum(res.by_component[c].consumption_co2_t[:, 2])
               for (c, w) in ACORN.component_weights(ACORN.DEFAULT_CONVENTIONS[1]))
-    conv_file = joinpath(dir, "conventions.csv")
-    write(conv_file, "name,scope,gwp_horizon,biogenic_co2,upstream,ch4_n2o\nmine,consumption,20,true,false,false\n")
-    mine = ACORN.read_conventions(conv_file)
+    # The upstream factors used, so that upstream = true without factors shows
+    @test all(==("Natural Gas=5.0,0.2"), acc.upstream_factors)
+    @test all(==("none"), ACORN.co2_accounting(ACORN.regional_co2_results(dir)).upstream_factors)
+    # A convention passed by keyword: CO2 only, biogenic included
+    mine = [ACORN.Convention("mine", "consumption", 20, true, false, false)]
     @test ACORN.co2_accounting(res; conventions=mine)[1, :co2e_t] ≈ cons("fossil_co2") + cons("biogenic_co2")
-    up_file = joinpath(dir, "upstream.csv")
-    write(up_file, "fuel,co2_kg_per_mmbtu,ch4_kg_per_mmbtu\nNatural Gas,5,0.2\n")
-    @test ACORN.read_upstream(up_file) == up
 end
+
+@testset "upstream factors" begin
+    dir = mktempdir()
+    file(text) = (p = joinpath(dir, "upstream_$(hash(text)).csv"); write(p, text); p)
+    header = "fuel,co2_kg_per_mmbtu,ch4_kg_per_mmbtu\n"
+    # Fuel names are stripped of spaces
+    @test ACORN.read_upstream(file(header * " Natural Gas ,5,0.2\nCoal,3,1\n")) ==
+          Dict("Natural Gas" => (co2=5.0, ch4=0.2), "Coal" => (co2=3.0, ch4=1.0))
+    # A fuel twice, a blank factor, a factor that is not a number, a negative or infinite factor, and a fuel that
+    # ACORN doesn't name are errors
+    @test_throws ErrorException ACORN.read_upstream(file(header * "Coal,3,1\nCoal ,4,1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file(header * "Coal,,1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file(header * "Coal,three,1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file(header * "Coal,3,-1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file(header * "Coal,Inf,1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file(header * "NG,3,1\n"))
+    @test_throws ErrorException ACORN.read_upstream(file("fuel,co2_kg_per_mmbtu\nCoal,3\n"))
+    # The same checks on factors given directly; a known fuel that the run doesn't burn only warns
+    zdir = write_zonal(mktempdir())
+    @test_throws ErrorException ACORN.regional_co2_results(zdir; upstream=Dict("wood" => (co2=1.0, ch4=0.0)))
+    @test_throws ErrorException ACORN.regional_co2_results(zdir; upstream=Dict("Coal" => (co2=NaN, ch4=0.0)))
+    coal = Dict("Coal" => (co2=1.0, ch4=0.0))
+    res = @test_logs (:warn, r"burns none of Coal") ACORN.regional_co2_results(zdir; upstream=coal)
+    @test sum(res.by_component["upstream_co2"].ny_production_t) == 0
+end
+
 
 @testset "adapter: neighbors option, checks" begin
     # timing.json's neighbors option names the Sources, whatever the load outside New York

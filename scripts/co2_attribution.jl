@@ -1,27 +1,24 @@
 # Attributes the emissions of New York's consumption in ACORN results folders from average intensities
-# (ACORN.regional_co2_results) and applies accounting conventions to them (ACORN.co2_accounting). Writes
-# co2_summary.csv, co2_hourly.csv and co2_accounting.csv into each folder:
+# (ACORN.regional_co2_results) and applies the accounting conventions of ACORN.DEFAULT_CONVENTIONS to them
+# (ACORN.co2_accounting). Writes co2_summary.csv, co2_hourly.csv and co2_accounting.csv into each folder:
 #
-#     julia --project=. scripts/co2_attribution.jl [--conventions <csv>] [--upstream <csv>] <year folder> [...]
+#     julia --project=. scripts/co2_attribution.jl [--upstream <csv>] <year folder> [...]
 #
-# Each year folder holds zonal.nc. --conventions replaces the default conventions (ACORN.DEFAULT_CONVENTIONS) with a
-# table's; --upstream gives upstream emission factors by fuel (0 without it). docs/outputs.md describes the files and
-# the two tables' columns. The script prints the first convention, "study" by default.
+# Each year folder holds zonal.nc. --upstream gives upstream emission factors by fuel (none without it).
+# docs/outputs.md describes the files. The script prints the first convention, "study".
 import ACORN
 import CSV
 
-const USAGE = "usage: julia --project=. scripts/co2_attribution.jl [--conventions <csv>] [--upstream <csv>] " *
-              "<year folder> [...]"
+const USAGE = "usage: julia --project=. scripts/co2_attribution.jl [--upstream <csv>] <year folder> [...]"
 
 function parse_args(args)
-    conventions, upstream, dirs = ACORN.DEFAULT_CONVENTIONS, Dict{String, Any}(), String[]
+    upstream, dirs = Dict{String, Any}(), String[]
     i = 1
     while i <= length(args)
         a = args[i]
-        if a in ("--conventions", "--upstream")
-            i < length(args) || error("$a needs a file\n$USAGE")
-            a == "--conventions" ? (conventions = ACORN.read_conventions(args[i + 1])) :
-                                   (upstream = ACORN.read_upstream(args[i + 1]))
+        if a == "--upstream"
+            i < length(args) || error("--upstream needs a file\n$USAGE")
+            upstream = ACORN.read_upstream(args[i + 1])
             i += 2
         elseif startswith(a, "--")
             error("unknown option $a\n$USAGE")
@@ -31,15 +28,14 @@ function parse_args(args)
         end
     end
     isempty(dirs) && error(USAGE)
-    isempty(conventions) && error("the conventions table is empty")
-    return conventions, upstream, dirs
+    return upstream, dirs
 end
 
-conventions, upstream, dirs = parse_args(ARGS)
+upstream, dirs = parse_args(ARGS)
 for dir in dirs
     res = ACORN.regional_co2_results(dir; upstream)
     summary = ACORN.co2_summary(res)
-    accounting = ACORN.co2_accounting(res; conventions)
+    accounting = ACORN.co2_accounting(res)
     CSV.write(joinpath(dir, "co2_summary.csv"), summary)
     CSV.write(joinpath(dir, "co2_hourly.csv"), ACORN.co2_hourly(res))
     CSV.write(joinpath(dir, "co2_accounting.csv"), accounting)

@@ -581,9 +581,10 @@ with type `behind_meter` in `curtailment_hourly.csv` and `curtailment_summary.cs
 `scripts/compare_runs.py` gives yearly totals side by side, `scripts/shed_compare.py` lists shedding events by zone
 and the interfaces at a limit during shedding, and `scripts/pockets.py` finds the groups of zones that binding limits
 (interfaces and branch ratings) cut off from each other. `scripts/co2_attribution.jl` splits the emissions embodied in
-New York's consumption into its own units' and its imports', from average intensities, gives New York's emissions
-under several accounting conventions, and writes `co2_summary.csv`, `co2_hourly.csv` and `co2_accounting.csv` beside
-a year's `zonal.nc` (`docs/outputs.md`). Each script's docstring or header gives its usage.
+New York's consumption, at average intensities, between New York's own units and its imports, gives New York's
+emissions under several accounting conventions, and writes `co2_summary.csv`, `co2_hourly.csv` and
+`co2_accounting.csv` beside a year's `zonal.nc` (`docs/outputs.md`). Each script's docstring or header gives its
+usage.
 
 `batch/` runs sets of jobs on Hopper (the Srikrishnan lab's SLURM cluster), Spiedie (Binghamton) and AWS Batch
 (see `batch/README.md`); `scripts/hopper/` holds the one-off Hopper scripts for line ratings and timing.

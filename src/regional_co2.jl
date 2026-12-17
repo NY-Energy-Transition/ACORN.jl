@@ -21,7 +21,7 @@ end
 # The origin of the CO2 in the storage stock at the start
 const INITIAL_STOCK_ORIGIN = "initial_storage"
 
-# Negative charging or discharging below this (MW) is an error; solvers leave smaller negatives
+# Charging or discharging below minus this (MW) is an error; solvers leave smaller negatives
 const NEGATIVE_TOLERANCE = 1e-6
 
 """
@@ -34,9 +34,10 @@ in each hour: every MWh that leaves the pool carries the pool's intensity
     x(t) = (CO2 of the region's units + CO2 of storage discharge + sum over partners of imports × partner intensity)
            / (generation + storage discharge + imports)
 
-whatever unit, import or storage discharge supplied it. Imports from a partner carry the partner's intensity in
-that hour, as given; power that the partner itself imported is not followed further. The CO2 is tagged by origin:
-the region's own units (`region`), each partner, and, third, the storage stock at the start
+whatever unit, import or storage discharge supplied it: the proportional sharing of flow tracing (Bialek 1996, IEE
+Proc. Gener. Transm. Distrib. 143(4):313-320), applied to the region as a whole. Imports from a partner carry the
+partner's intensity in that hour, as given; power that the partner itself imported is not followed further. The CO2
+is tagged by origin: the region's own units (`region`), each partner, and the storage stock at the start
 (`"$(INITIAL_STOCK_ORIGIN)"`). The function is linear in the CO2 and the intensities, so other emissions of the units
 (CH4, N2O or upstream emissions) can be attributed by calling it again with those in place of `co2_t` and
 `partner_intensity`.

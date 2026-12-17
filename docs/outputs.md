@@ -317,18 +317,17 @@ CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tabl
 
 The run does not write these three files, so they do not change the results schema.
 `julia --project=. scripts/co2_attribution.jl <year folder> ...` reads a year's `zonal.nc` and writes them beside it.
-They split the emissions embodied in New York's consumption into those of New York's own units and those of its
+They split the emissions embodied in New York's consumption between those of New York's own units and those of its
 imports, follow what New York's exports carry away, and give New York's emissions under several accounting
-conventions. With `--upstream <csv>` the script takes upstream emission factors by fuel (columns `fuel`,
-`co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`); with `--conventions <csv>` it replaces the default conventions with the
-table's (below).
+conventions. With `--upstream <csv>` the script takes upstream emission factors by fuel (below).
 
 ### The attribution
 
 The attribution treats New York as one pool in each hour: every MWh that leaves the pool carries the pool's
-intensity, x(t), whatever unit, import or storage discharge supplied it. This is flow tracing's proportional-sharing
-assumption applied to New York as a whole rather than to each bus. Imports from a partner carry the partner's own
-production intensity in the hour; power that the partner itself imported is not followed further.
+intensity, x(t), whatever unit, import or storage discharge supplied it. This is the proportional sharing of flow
+tracing (Bialek 1996) applied to New York as a whole rather than to each bus. The pool trades with partners: the zones
+and regions joined to it, and the Sources (below). Imports from a partner carry the partner's own production
+intensity in the hour; power that the partner itself imported is not followed further.
 
 The pool is New York's zones and the transit areas: the zones outside New York with no generation and no load in any
 hour, such as the external areas of a run with `external_buses`, which only pass power on. In each hour,
@@ -346,10 +345,10 @@ Every other zone or region joined to the pool by a branch or link is a partner. 
 `flow_mw` summed over the zone pairs that join it to the pool; the positive part is an import and the negative part an
 export. A partner's intensity in an hour is its units' emissions over their generation, without its storage.
 
-The Sources are one more partner, from `source_import_mw` and `source_export_mw` summed over the pool, at 0. With
-`neighbors: "nodes"` (read from `timing.json`) this partner is Hydro-Québec, `HQ`. With `"sources"` it is `Sources`;
-the model has no units behind them, so their emissions are not modeled, and `co2_summary.csv` gives their MWh with
-`sources_emissions` "not modeled".
+The Sources are one more partner, from `source_import_mw` and `source_export_mw` summed over the pool, at an
+intensity of 0. With `neighbors: "nodes"` (read from `timing.json`) this partner is Hydro-Québec, `HQ`. With
+`"sources"` it is `Sources`; the model has no units behind them, so their emissions are not modeled, and
+`co2_summary.csv` gives their MWh with `sources_emissions` "not modeled".
 
 The pool's intensity is
 
@@ -378,16 +377,20 @@ intensity of New York's units and imports:
 ```
 
 The script stops with an error if a stock's energy differs from its charging and discharging at these efficiencies by
-more than 1 MWh in an hour, since the efficiencies would then not be the model's.
+more than 1 MWh in an hour, which most likely means the efficiencies are not the model's.
 
 The emissions are tagged by origin: New York's units (`NY`), each partner (by its name), and the storage stock at the
 start (`initial_storage`).
 
 The attribution is an average, not a marginal, measure: it says whose emissions New York's consumption embodies, not
 how a change in New York changes the neighbors' emissions. Comparing `production_<component>_<region>_t` between two
-runs with `neighbors: "nodes"` gives that change. `ACORN.regional_co2` (`src/regional_co2.jl`) takes plain hourly
-arrays for one region and its partners, so it can be applied to other simulations' results that give these series;
-`ACORN.regional_co2_results` (`src/regional_co2_results.jl`) builds the arrays from `zonal.nc`.
+runs with `neighbors: "nodes"` that differ only in New York gives that change. `ACORN.regional_co2`
+(`src/regional_co2.jl`) takes plain hourly arrays for one region and its partners, so it can be applied to other
+simulations' results that give these series; `ACORN.regional_co2_results` (`src/regional_co2_results.jl`) builds the
+arrays from `zonal.nc`.
+
+Bialek, J. (1996). Tracing the flow of electricity. *IEE Proceedings: Generation, Transmission and Distribution*
+143(4), 313-320.
 
 ### Components and conventions
 
@@ -400,40 +403,59 @@ The attribution carries six physical components, each in tonnes of its gas:
 | `ch4`, `n2o` | stack CH4 and N2O: `fuel_mmbtu` times the factors of 40 CFR 98 subpart C, table C-2 |
 | `upstream_co2`, `upstream_ch4` | CO2 and CH4 emitted before the stack: `fuel_mmbtu` times the `--upstream` factors (0 without them) |
 
+Coal's stack CH4 is 1.0e-3 kg/MMBtu, the value that table C-2's note allows for coal burned in the IPCC "Energy
+Industry" category, to which power plants belong. Renewable natural gas (`rng`) takes the table's row for gaseous
+biomass fuels, 3.2e-3 kg CH4 and 6.3e-4 kg N2O per MMBtu: upgraded RNG is near-pure methane, which we assume EPA's
+biomass-gas rows fit better than those of pipeline natural gas. Hydrogen's CH4 and N2O are 0 for want of a factor; we
+assume none.
+
+An `--upstream` file has the columns `fuel`, `co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`, one row per fuel. Each fuel
+must be one that ACORN names (`Natural Gas`, `Fuel Oil 2`, `Fuel Oil 6`, `Kerosene`, `Coal`, `hydrogen`, `rng`), and
+each factor a number of at least 0; a fuel that the run does not burn gets a warning.
+
 The neighbors' fuel goes through the same factors, so each partner's imports carry its own CH4, N2O and upstream
 emissions. The components stay separate because every accounting convention is a weighted sum of them, so one pass of
 the attribution gives every convention's emissions, by origin.
 
-A convention gives a `scope`, `production` (New York's units only, the source-based coverage of RGGI) or
+A convention gives a `scope`, `production` (New York's units only: source-based, as RGGI counts emissions) or
 `consumption` (New York's served load, imports included); a `gwp_horizon` of 20 or 100 years; and whether biogenic CO2
 (`biogenic_co2`), upstream emissions (`upstream`) and CH4 and N2O (`ch4_n2o`) count, as `true` or `false`. Its CO2e
 weights fossil CO2 by 1, biogenic and upstream CO2 by 1 or 0, and CH4 and N2O by their global warming potentials or 0.
-The potentials are IPCC AR5's (table 8.7): CH4 84 and N2O 264 over 20 years, the values in 6 NYCRR Part 496, and CH4
-28 and N2O 265 over 100 years. The default conventions are:
+Upstream CH4 counts only when both `upstream` and `ch4_n2o` are true. The potentials are IPCC AR5's (table 8.7): CH4
+84 and N2O 264 over 20 years, and CH4 28 and N2O 265 over 100 years. 6 NYCRR Part 496 uses the 20-year values.
+
+The default conventions are:
 
 | Convention | Scope | GWP horizon | Biogenic CO2 | Upstream | CH4 and N2O |
 |---|---|---|---|---|---|
 | `study` | consumption | 100 | yes | no | yes |
 | `clcpa_2026` | consumption | 100 | no | no | yes |
-| `clcpa_2019` | consumption | 20 | no | yes | yes |
+| `clcpa_2019` | consumption | 20 | yes | yes | yes |
+| `clcpa_2019_net` | consumption | 20 | no | yes | yes |
 | `co2_stack` | consumption | 100 | no | no | no |
 | `source_based` | production | 100 | no | no | no |
 
-The 2026 amendments to the CLCPA (signed 26 May 2026) moved New York to a 100-year GWP and left out the out-of-state
-upstream emissions of imported fossil fuels; `clcpa_2019` keeps the original law's 20-year GWP and upstream emissions,
-which count only when `--upstream` gives factors. Both CLCPA conventions leave biogenic CO2 out, and `study` counts it.
-The model does not split upstream emissions between New York and other states, and New York produces little of the
-fuel it burns, so `clcpa_2026` counts none. A `--conventions` file has the columns `name`, `scope`, `gwp_horizon`,
-`biogenic_co2`, `upstream` and `ch4_n2o`, one convention per row.
+Under the CLCPA of 2019, 6 NYCRR Part 496 and DEC's inventory count biogenic CO2 in the gross total, to which the
+2030 and 2050 limits apply, and leave it out of the net total: `clcpa_2019` is the gross total and `clcpa_2019_net`
+the net one, both with the 20-year GWP and with upstream emissions, which count only when `--upstream` gives factors.
+The 2026 amendments (signed 26 May 2026) moved New York to a 100-year GWP, left out the out-of-state upstream emissions
+of imported fossil fuels, and have biogenic CO2 reported separately (ECL 75-0105(2)(f)), so `clcpa_2026` leaves
+biogenic CO2 out. The model cannot split upstream emissions between New York and other states, so `clcpa_2026` counts
+none. Whether DEC counts the fuel cycle of imported electricity under ECL 75-0101(13) as amended is not settled here.
+`study` counts biogenic CO2 at the 100-year GWP.
+
+A new convention is one more line in `DEFAULT_CONVENTIONS` (`src/regional_co2_results.jl`), or a vector of
+`ACORN.Convention`s passed to `ACORN.co2_accounting` as `conventions`.
 
 ### The files
 
-`co2_accounting.csv` has one row per convention, in the table's order; the script prints the first, `study` by
-default:
+`co2_accounting.csv` has one row per convention, in the order of the conventions; the script prints the first,
+`study`:
 
 | Columns | Meaning |
 |---|---|
 | `convention`, `scope`, `gwp_horizon`, `biogenic_co2`, `upstream`, `ch4_n2o` | the convention |
+| `upstream_factors` | the upstream factors used, `<fuel>=<kg CO2>,<kg CH4>` per MMBtu, or "none", so that a convention with `upstream` true and no factors shows it |
 | `co2e_t` | its total over the hours, in t CO2e: New York's production with scope `production`, its consumption with `consumption` |
 | `external_co2e_t`, `external_share` | the partners' part of `co2e_t`, in tonnes and as a fraction of it (0 with scope `production`) |
 | `ny_production_co2e_t`, `ny_consumption_co2e_t`, `ny_consumption_co2e_from_<origin>_t` | New York's production, and its consumption in all and by origin, with the convention's weights whatever its scope |
@@ -459,11 +481,18 @@ components, in tonnes of its gas:
 | `conservation_residual_<c>_t` | New York's emissions plus the imported emissions, less consumption, exports, excess, unattributed emissions and the change in the stock; close to 0 |
 | `max_balance_residual_mw`, `max_storage_energy_residual_mwh` | the largest hourly imbalance of New York's pool, and of a stock's energy against its charging and discharging |
 
-`co2_hourly.csv` has one row per hour: `DateTime`, `ny_served_load_mw`, each partner's `ny_import_<partner>_mw` and
-`ny_export_<partner>_mw`, and for `fossil_co2`, `ch4` and `n2o` (with `biogenic_co2` when `zonal.nc` has
-`co2_biogenic_t`, and the upstream gases when `--upstream` gives them factors): `ny_intensity_<c>_t_per_mwh` (x(t)),
-`ny_consumption_<c>_t` and `ny_consumption_<c>_from_<origin>_t`, each partner's `intensity_<c>_<partner>_t_per_mwh`,
-and `ny_storage_<c>_<type>_t`, each stock's emissions at the end of the hour.
+`co2_hourly.csv` has one row per hour. Its `<c>` columns cover `fossil_co2`, `ch4` and `n2o`, with `biogenic_co2`
+when `zonal.nc` has `co2_biogenic_t` and the upstream gases when `--upstream` gives them factors:
+
+| Columns | Meaning |
+|---|---|
+| `DateTime` | the hour |
+| `ny_served_load_mw` | New York's served load |
+| `ny_import_<partner>_mw`, `ny_export_<partner>_mw` | New York's imports from and exports to each partner |
+| `ny_intensity_<c>_t_per_mwh` | the pool's intensity, x(t) |
+| `ny_consumption_<c>_t`, `ny_consumption_<c>_from_<origin>_t` | emissions embodied in the hour's served load, in all and by origin |
+| `intensity_<c>_<partner>_t_per_mwh` | each partner's intensity |
+| `ny_storage_<c>_<type>_t` | each stock's emissions at the end of the hour |
 
 ## Changes
 

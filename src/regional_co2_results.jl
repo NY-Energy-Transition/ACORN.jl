@@ -16,28 +16,30 @@ const NY_ORIGIN = "NY"
 # co2_biogenic_t), stack CH4 and N2O, and the upstream CO2 and CH4 of the fuel burned
 const COMPONENTS = ["fossil_co2", "biogenic_co2", "ch4", "n2o", "upstream_co2", "upstream_ch4"]
 
-# Stack CH4 and N2O, kg per MMBtu of fuel: 40 CFR 98 subpart C, table C-2, rows "Natural Gas", "Petroleum Products
-# (All fuel types in Table C-1)" for the fuel oils and kerosene, and "Coal and Coke (All fuel types in Table C-1)".
-# Renewable natural gas ("rng") takes natural gas's factors, as its CO2 takes natural gas's 53.06 kg/MMBtu. Hydrogen
-# has no carbon and table C-2 has no row for it, so its N2O is left at 0 too.
+# Stack CH4 and N2O, kg per MMBtu of fuel, from 40 CFR 98 subpart C, table C-2: the rows "Natural Gas", "Petroleum
+# Products (All fuel types in Table C-1)" for the fuel oils and kerosene, and "Coal and Coke (All fuel types in Table
+# C-1)" for coal's N2O. Coal's CH4 is 1.0e-3, the value that the table's note allows for coal burned in the IPCC
+# "Energy Industry" category, to which power plants belong. Renewable natural gas ("rng") takes the row "Biomass
+# Fuels—Gaseous (All fuel types in Table C-1)": upgraded RNG is near-pure methane, which we assume EPA's biomass-gas
+# rows fit better than those of pipeline natural gas. Hydrogen's CH4 and N2O are 0 for want of a factor; we assume none.
 const STACK_CH4_N2O_KG_PER_MMBTU = Dict(
-    "Natural Gas" => (ch4=1.0e-3, n2o=1.0e-4), "NG" => (ch4=1.0e-3, n2o=1.0e-4), "rng" => (ch4=1.0e-3, n2o=1.0e-4),
+    "Natural Gas" => (ch4=1.0e-3, n2o=1.0e-4), "rng" => (ch4=3.2e-3, n2o=6.3e-4),
     "Fuel Oil 2" => (ch4=3.0e-3, n2o=6.0e-4), "Kerosene" => (ch4=3.0e-3, n2o=6.0e-4),
-    "Fuel Oil 6" => (ch4=3.0e-3, n2o=6.0e-4), "Coal" => (ch4=1.1e-2, n2o=1.6e-3), "hydrogen" => (ch4=0.0, n2o=0.0),
+    "Fuel Oil 6" => (ch4=3.0e-3, n2o=6.0e-4), "Coal" => (ch4=1.0e-3, n2o=1.6e-3), "hydrogen" => (ch4=0.0, n2o=0.0),
 )
 
 # Global warming potentials of CH4 and N2O by horizon (years), from IPCC AR5 (Myhre et al. 2013, WG1 chapter 8,
-# table 8.7, without climate-carbon feedbacks). 6 NYCRR 496.5 uses the 20-year values, CH4 84 and N2O 264; the
-# 100-year values are CH4 28 and N2O 265.
+# table 8.7, without climate-carbon feedbacks): CH4 84 and N2O 264 over 20 years, CH4 28 and N2O 265 over 100 years.
+# 6 NYCRR Part 496 uses the 20-year values.
 const GWP = Dict(20 => (ch4=84.0, n2o=264.0), 100 => (ch4=28.0, n2o=265.0))
 
 """
     Convention(name, scope, gwp_horizon, biogenic_co2, upstream, ch4_n2o)
 
-An accounting convention for [`co2_accounting`](@ref): `scope` is "production" (New York's units only, the
-source-based coverage of RGGI) or "consumption" (New York's served load, imports included); `gwp_horizon` is 20 or
-100 years; `biogenic_co2`, `upstream` and `ch4_n2o` say whether biogenic stack CO2, upstream emissions and CH4 and
-N2O count (with `ch4_n2o` false, only CO2 counts).
+An accounting convention for [`co2_accounting`](@ref): `scope` is "production" (New York's units only: source-based,
+as RGGI counts emissions) or "consumption" (New York's served load, imports included); `gwp_horizon` is 20 or 100
+years; `biogenic_co2`, `upstream` and `ch4_n2o` say whether biogenic stack CO2, upstream emissions and CH4 and N2O
+count. With `ch4_n2o` false only CO2 counts, so upstream CH4 counts only when both `upstream` and `ch4_n2o` are true.
 """
 struct Convention
     name::String
@@ -55,17 +57,22 @@ struct Convention
     end
 end
 
-# The conventions co2_accounting applies by default; the script prints the first
+# The conventions co2_accounting applies by default; the script prints the first. A new convention is one more line
+# here, or a vector of Conventions passed to co2_accounting as `conventions`.
 const DEFAULT_CONVENTIONS = [
     # This study's: biogenic CO2 counts, with stack CH4 and N2O at 100 years and no upstream emissions
     Convention("study", "consumption", 100, true, false, true),
-    # The CLCPA as amended in 2026: 100-year GWP, no biogenic CO2, no out-of-state upstream emissions of imported
-    # fuels (the model does not split upstream emissions by state, and New York produces little of its fuel)
+    # The CLCPA as amended in 2026: 100-year GWP; biogenic CO2 is reported separately (ECL 75-0105(2)(f)), so it is
+    # left out; the out-of-state upstream emissions of imported fuels are left out, and since the model cannot split
+    # upstream emissions between New York and other states, no upstream emissions count
     Convention("clcpa_2026", "consumption", 100, false, false, true),
-    # The CLCPA of 2019 and 6 NYCRR Part 496: 20-year GWP, upstream emissions, no biogenic CO2
-    Convention("clcpa_2019", "consumption", 20, false, true, true),
+    # The CLCPA of 2019 and 6 NYCRR Part 496, gross: 20-year GWP, with upstream emissions and biogenic CO2, which DEC
+    # counts in the gross total that the 2030 and 2050 limits apply to
+    Convention("clcpa_2019", "consumption", 20, true, true, true),
+    # The same without biogenic CO2, which DEC's net total omits (the model has no sinks to subtract)
+    Convention("clcpa_2019_net", "consumption", 20, false, true, true),
     Convention("co2_stack", "consumption", 100, false, false, false),
-    # RGGI's coverage: New York's units only
+    # New York's units only: source-based, as RGGI counts emissions
     Convention("source_based", "production", 100, false, false, false),
 ]
 
@@ -77,41 +84,54 @@ function component_weights(c::Convention)
                 "upstream_co2" => c.upstream ? 1.0 : 0.0, "upstream_ch4" => c.upstream && c.ch4_n2o ? gwp.ch4 : 0.0)
 end
 
-_flag(v::Bool) = v
-_flag(v::Integer) = v != 0
-function _flag(v::AbstractString)
-    s = lowercase(strip(v))
-    s in ("true", "1", "yes") && return true
-    s in ("false", "0", "no") && return false
-    throw(ArgumentError("not true or false: $v"))
+"""
+    check_upstream(upstream; source="upstream")
+
+Stops with an error unless each fuel of `upstream` (fuel => `(co2=, ch4=)`, kg per MMBtu) is one that ACORN names, a
+key of STACK_CH4_N2O_KG_PER_MMBTU, and its factors are finite and at least 0.
+"""
+function check_upstream(upstream; source="upstream")
+    for (fuel, f) in upstream
+        haskey(STACK_CH4_N2O_KG_PER_MMBTU, fuel) ||
+            error("$source: ACORN names no fuel $(repr(fuel)); its fuels are " *
+                  join(sort(collect(keys(STACK_CH4_N2O_KG_PER_MMBTU))), ", "))
+        for gas in (:co2, :ch4)
+            x = getproperty(f, gas)
+            x isa Real && isfinite(x) && x >= 0 ||
+                error("$source: the upstream $gas factor of $fuel must be a finite number of at least 0, not $x")
+        end
+    end
+    return upstream
 end
 
-"""
-    read_conventions(path) -> Vector{Convention}
-
-[`Convention`](@ref)s from a CSV file with the columns `name`, `scope`, `gwp_horizon`, `biogenic_co2`, `upstream` and
-`ch4_n2o` (true or false), one convention per row.
-"""
-function read_conventions(path::AbstractString)
-    df = CSV.read(path, DataFrame; types=String)
-    missing_cols = setdiff(["name", "scope", "gwp_horizon", "biogenic_co2", "upstream", "ch4_n2o"], names(df))
-    isempty(missing_cols) || error("$path lacks the columns $(join(missing_cols, ", "))")
-    return [Convention(strip(r.name), strip(r.scope), parse(Int, r.gwp_horizon), _flag(r.biogenic_co2),
-                       _flag(r.upstream), _flag(r.ch4_n2o)) for r in eachrow(df)]
+# A number in a cell of an upstream factor file
+function _factor(path, row, fuel, col, v)
+    (ismissing(v) || isempty(strip(v))) && error("$path, row $row ($fuel): $col is blank")
+    x = tryparse(Float64, strip(v))
+    x === nothing && error("$path, row $row ($fuel): $col is not a number: $v")
+    return x
 end
 
 """
     read_upstream(path) -> Dict{String, NamedTuple}
 
-Upstream emission factors from a CSV file with the columns `fuel` (as in zonal.nc's fuel dimension),
-`co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`: the CO2 and CH4 emitted before the stack, per MMBtu burned.
+Upstream emission factors from a CSV file with the columns `fuel` (one of the fuels ACORN names, as in zonal.nc's fuel
+dimension), `co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`: the CO2 and CH4 emitted before the stack, per MMBtu burned. The
+fuel names are stripped of spaces; each fuel may appear once, and [`check_upstream`](@ref) checks the factors.
 """
 function read_upstream(path::AbstractString)
-    df = CSV.read(path, DataFrame)
+    df = CSV.read(path, DataFrame; types=String)
     missing_cols = setdiff(["fuel", "co2_kg_per_mmbtu", "ch4_kg_per_mmbtu"], names(df))
     isempty(missing_cols) || error("$path lacks the columns $(join(missing_cols, ", "))")
-    return Dict(String(r.fuel) => (co2=Float64(r.co2_kg_per_mmbtu), ch4=Float64(r.ch4_kg_per_mmbtu))
-                for r in eachrow(df))
+    factors = Dict{String, NamedTuple{(:co2, :ch4), Tuple{Float64, Float64}}}()
+    for (row, r) in enumerate(eachrow(df))
+        fuel = String(strip(coalesce(r.fuel, "")))
+        isempty(fuel) && error("$path, row $row: the fuel is blank")
+        haskey(factors, fuel) && error("$path names the fuel $fuel more than once")
+        factors[fuel] = (co2=_factor(path, row, fuel, "co2_kg_per_mmbtu", r.co2_kg_per_mmbtu),
+                         ch4=_factor(path, row, fuel, "ch4_kg_per_mmbtu", r.ch4_kg_per_mmbtu))
+    end
+    return check_upstream(factors; source=path)
 end
 
 # A zonal.nc array with time first, as xarray reads it (NCDatasets reverses the dimensions), in Float64
@@ -129,17 +149,16 @@ function _neighbors_option(dir)
 end
 
 """
-    regional_co2_results(dir; storage_efficiency=STORAGE_EFFICIENCY, stack_factors=STACK_CH4_N2O_KG_PER_MMBTU,
-                         upstream=Dict()) -> NamedTuple
+    regional_co2_results(dir; storage_efficiency=STORAGE_EFFICIENCY, upstream=Dict()) -> NamedTuple
 
 Attribute the emissions embodied in New York's consumption in the ACORN results in `dir`, from `<dir>/zonal.nc`, with
 [`regional_co2`](@ref), once for each of `COMPONENTS`, in tonnes of each gas:
 
 - `fossil_co2`: the units' stack CO2, `co2_t`;
 - `biogenic_co2`: their biogenic stack CO2, `co2_biogenic_t` (0 if the file has no such variable);
-- `ch4`, `n2o`: their stack CH4 and N2O, `fuel_mmbtu` times `stack_factors[fuel]` (kg per MMBtu);
+- `ch4`, `n2o`: their stack CH4 and N2O, `fuel_mmbtu` times STACK_CH4_N2O_KG_PER_MMBTU (kg per MMBtu);
 - `upstream_co2`, `upstream_ch4`: the CO2 and CH4 emitted before the stack, `fuel_mmbtu` times `upstream[fuel]`
-  (a NamedTuple `(co2=, ch4=)`, kg per MMBtu); 0 for a fuel without factors.
+  (a NamedTuple `(co2=, ch4=)`, kg per MMBtu, which [`check_upstream`](@ref) checks); 0 for a fuel without factors.
 
 The neighbors' fuel goes through the same factors, so each partner's imports carry its own CH4, N2O and upstream
 emissions.
@@ -151,13 +170,13 @@ less `unserved_mw`.
 
 Every other zone or region joined to the pool by a branch or link is a partner. Its net flow into the pool is
 `flow_mw` summed over the zone pairs that join it to the pool; the positive part is an import, the negative part an
-export. For each component, its imports carry its own units' emissions over their generation in the hour (0 in an
-hour with no generation); storage is in neither.
+export. For each component, a partner's imports carry its units' emissions over their generation in the hour (0 in
+an hour with no generation); storage is in neither.
 
-The Sources are one more partner, from `source_import_mw` and `source_export_mw` summed over the pool, at 0 in every
-component: "HQ" in a run with `neighbors: "nodes"` (Hydro-Québec is the only Source left), and "Sources" otherwise,
-whose emissions the model does not represent. The option comes from `timing.json` beside `zonal.nc`; without it, a run
-with load outside the pool is taken to have `neighbors: "nodes"`.
+The Sources are one more partner, from `source_import_mw` and `source_export_mw` summed over the pool, at an
+intensity of 0 in every component: "HQ" in a run with `neighbors: "nodes"` (Hydro-Québec is the only Source left),
+and "Sources" otherwise, whose emissions the model does not represent. The option comes from `timing.json` beside
+`zonal.nc`; without it, a run with load outside the pool is taken to have `neighbors: "nodes"`.
 
 The pool's storage is one stock per storage type, with the efficiencies in `storage_efficiency`. The function stops
 with an error if a stock's energy differs from its charging and discharging at those efficiencies by more than
@@ -173,7 +192,8 @@ for each of `COMPONENTS`, `regional_co2`'s result with `ny_production_t` (hours)
 largest storage energy residual (MWh).
 """
 function regional_co2_results(dir::AbstractString; storage_efficiency=STORAGE_EFFICIENCY,
-                              stack_factors=STACK_CH4_N2O_KG_PER_MMBTU, upstream::AbstractDict=Dict{String, Any}())
+                              upstream::AbstractDict=Dict{String, Any}())
+    check_upstream(upstream)
     path = joinpath(dir, "zonal.nc")
     z = NCDatasets.NCDataset(path) do ds
         arr(name) = _zonal_array(ds, name)
@@ -257,16 +277,18 @@ function regional_co2_results(dir::AbstractString; storage_efficiency=STORAGE_EF
         excess .+= z.slack_down
     end
 
-    # Each component's emissions by zone (hours × zones), in tonnes
+    # Each component's emissions by zone (hours × zones), in tonnes. check_upstream has stopped on any fuel ACORN
+    # doesn't name; a known fuel that this run doesn't burn only warns.
     for (f, fuel) in enumerate(z.fuels)
-        haskey(stack_factors, fuel) || all(==(0), z.fuel_mmbtu[:, :, f]) ||
-            error("$path burns $fuel, which has no CH4 and N2O factors (stack_factors)")
+        haskey(STACK_CH4_N2O_KG_PER_MMBTU, fuel) || all(==(0), z.fuel_mmbtu[:, :, f]) ||
+            error("$path burns $fuel, which has no CH4 and N2O factors (STACK_CH4_N2O_KG_PER_MMBTU)")
     end
     unused = setdiff(keys(upstream), z.fuels)
     isempty(unused) ||
         @warn "$path burns none of $(join(sort(collect(unused)), ", ")), which have upstream factors; its fuels are " *
               "$(join(z.fuels, ", "))"
-    stack(fuel, gas) = haskey(stack_factors, fuel) ? Float64(getproperty(stack_factors[fuel], gas)) : 0.0
+    stack(fuel, gas) = haskey(STACK_CH4_N2O_KG_PER_MMBTU, fuel) ? getproperty(STACK_CH4_N2O_KG_PER_MMBTU[fuel], gas) :
+                       0.0
     up(fuel, gas) = haskey(upstream, fuel) ? Float64(getproperty(upstream[fuel], gas)) : 0.0
     function per_fuel(kg_per_mmbtu)
         out = zeros(T, N)
@@ -414,7 +436,8 @@ New York's emissions in [`regional_co2_results`](@ref)'s result `res` under each
 convention, in t CO2e over the hours. Each convention's CO2e is a weighted sum of `COMPONENTS`: weight 1 on fossil
 CO2; 1 or 0 on biogenic CO2 and on upstream CO2; the GWPs (`GWP`) or 0 on CH4 and N2O.
 
-Columns: the convention's `convention`, `scope`, `gwp_horizon`, `biogenic_co2`, `upstream` and `ch4_n2o`; `co2e_t`,
+Columns: the convention's `convention`, `scope`, `gwp_horizon`, `biogenic_co2`, `upstream` and `ch4_n2o`;
+`upstream_factors`, the upstream factors of `res` (`<fuel>=<kg CO2>,<kg CH4>` per MMBtu, or "none"); `co2e_t`,
 the convention's total (New York's production with scope "production", its consumption with "consumption");
 `external_co2e_t`, the part from partners (0 with scope "production"), and `external_share`, as a fraction of
 `co2e_t`; then `ny_production_co2e_t`, `ny_consumption_co2e_t` and `ny_consumption_co2e_from_<origin>_t` for each
@@ -433,7 +456,8 @@ function co2_accounting(res; conventions::AbstractVector{Convention}=DEFAULT_CON
         external = conv.scope == "production" ? 0.0 : sum(consumption[external_origin]; init=0.0)
         row = Pair{String, Any}["convention" => conv.name, "scope" => conv.scope, "gwp_horizon" => conv.gwp_horizon,
                                 "biogenic_co2" => conv.biogenic_co2, "upstream" => conv.upstream,
-                                "ch4_n2o" => conv.ch4_n2o, "co2e_t" => total, "external_co2e_t" => external,
+                                "ch4_n2o" => conv.ch4_n2o, "upstream_factors" => _upstream_text(res.upstream),
+                                "co2e_t" => total, "external_co2e_t" => external,
                                 "external_share" => total > 0 ? external / total : 0.0,
                                 "ny_production_co2e_t" => production, "ny_consumption_co2e_t" => sum(consumption)]
         for (i, o) in enumerate(origins)
