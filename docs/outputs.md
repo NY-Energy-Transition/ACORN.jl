@@ -172,8 +172,10 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   `neighbors: "nodes"`. With `neighbors: "sources"`, ACORN counts no CO2 for the Sources' imports. Biomass CO2 is not
   counted: New York's tables hold no biomass units, and the neighbors' biomass units have a constant cost (`COST_1`)
   and burn no fuel in the model.
-- `co2_biogenic_t` (time, zone; t): biogenic CO2. With `hydrogen_fuel: "rng"`, the hydrogen units burn renewable natural
-  gas, whose CO2, at natural gas's 53.06 kg/MMBtu, is here and not in `co2_t`; 0 otherwise.
+- `co2_biogenic_t` (time, zone; t): biogenic CO2. With `hydrogen_fuel: "rng"`, New York's hydrogen units burn renewable
+  natural gas, whose CO2 is here and not in `co2_t`; 0 otherwise. Its factor is 52.07 kg/MMBtu, the row "Biogas
+  (captured methane)" of 40 CFR 98 subpart C, table C-1: upgraded RNG is near-pure methane, which we assume this row
+  fits better than pipeline natural gas's 53.06.
 - `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
   output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
   `co2_biogenic_t`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective
@@ -317,8 +319,10 @@ CSV files larger than 5 MB, and with `PACK_FLOAT32=1` stores `results.nc`'s tabl
 
 Version 5 adds the option `hydrogen_fuel`. `zonal.nc` gains `co2_biogenic_t`, and `co2_by_unit.csv` and
 `unit_summary.csv` gain a `co2_biogenic_t` column; `co2_t` and `co2_hourly_by_zone.csv` hold fossil CO2 only. With
-`hydrogen_fuel: "rng"`, the hydrogen units' fuel is `rng` and their CO2 is biogenic. With the default, `"hydrogen"`,
-the new variable and columns are 0 and the other outputs are as in version 4.
+`hydrogen_fuel: "rng"`, New York's hydrogen units' fuel is `rng` and their CO2 is biogenic. With the default,
+`"hydrogen"`, the new variable and columns are 0 and the other outputs are as in version 4. `scripts/compare_runs.py`
+counts the units with fuel `rng` as hydrogen units, labels its CO2 row fossil CO2, and adds a biogenic CO2 row for
+results that have it.
 
 Version 4 moves the ratings in the network data from the branches to interfaces of their own when
 `transmission_ratings` is `"static"`, `branch_flow_limits` is `"auto"` and `price_duals` is false. `BR_<branch>`

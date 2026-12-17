@@ -1,5 +1,5 @@
 # Tests of hydrogen_fuel's CO2 accounting (src/post_process.jl, src/zonal_results.jl): the fossil and biogenic CO2 of
-# each fuel, and the hydrogen units' fuel in the unit catalog, New York's and the neighbors'. From the repository root:
+# each fuel, and the hydrogen units' fuel in the unit catalog. From the repository root:
 #
 #     julia --project=. tests/test_hydrogen_fuel.jl
 using Test
@@ -9,9 +9,9 @@ include(joinpath(@__DIR__, "..", "src", "post_process.jl"))
 include(joinpath(@__DIR__, "..", "src", "zonal_results.jl"))
 
 @testset "fossil and biogenic CO2 by fuel" begin
-    # 100 MMBtu of each fuel: renewable natural gas emits natural gas's CO2, all of it biogenic
+    # 100 MMBtu of each fuel: renewable natural gas emits biogas's CO2, all of it biogenic
     @test unit_co2("Natural Gas", 100.0) == (fossil=5.306, biogenic=0.0)
-    @test unit_co2("rng", 100.0) == (fossil=0.0, biogenic=5.306)
+    @test unit_co2("rng", 100.0) == (fossil=0.0, biogenic=5.207)
     @test unit_co2("hydrogen", 100.0) == (fossil=0.0, biogenic=0.0)
     @test unit_co2("Coal", 100.0).biogenic == 0
     @test_throws KeyError unit_co2("wood", 100.0)
@@ -45,5 +45,4 @@ fuel_of(cat) = Dict(zip(cat.unit, cat.fuel))
     @test fuel_of(rng) == Dict("CC_1" => "Natural Gas", "H2_1" => "rng", "PJM_h2_1" => "rng", "ISONE_h2_1" => "")
     # The units keep their generation type; only the fuel changes
     @test Dict(zip(rng.unit, rng.type))["H2_1"] == "hydrogen"
-    @test_throws ErrorException catalog("biogas")
 end

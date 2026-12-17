@@ -145,8 +145,8 @@ results_detail       = get(config, "results_detail", "zonal")
 flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
 # Days of the previous and the next year's series around the year (src/year_overlap.jl); 0 simulates the year alone
 overlap_days         = get(config, "overlap_days", 0)
-# The fuel of the hydrogen units in the CO2 outputs: "hydrogen" (no CO2) or "rng", renewable natural gas, whose CO2 goes
-# to co2_biogenic_t and co2_by_unit.csv's co2_biogenic_t, not co2_t. Dispatch is the same either way.
+# The fuel of New York's hydrogen units in the CO2 outputs: "hydrogen" (no CO2) or "rng", renewable natural gas, whose
+# CO2 goes to co2_biogenic_t and co2_by_unit.csv's co2_biogenic_t, not co2_t. Dispatch is the same either way.
 hydrogen_fuel        = get(config, "hydrogen_fuel", "hydrogen")
 
 transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
@@ -638,7 +638,8 @@ end
 # Fuel-burning units for the CO2 outputs (heat rates in MMBtu/MWh and MMBtu/h; hydrogen and rng have a zero fossil CO2
 # factor)
 thermal_units = vcat(
-    DataFrame(unit=string.(df_thermal.Name), zone=string.(df_thermal.zone), fuel=string.(df_thermal.FuelType),
+    DataFrame(unit=string.(df_thermal.Name), zone=string.(df_thermal.zone),
+              fuel=replace(string.(df_thermal.FuelType), "hydrogen" => hydrogen_fuel),     # as unit_catalog
               heat_rate=Float64.(df_thermal.HeatRateLM_1), no_load=Float64.(df_thermal.HeatRateLM_0)),
     DataFrame(unit=string.(df_hydrogen.name), zone=string.(df_hydrogen.zone),
               fuel=fill(hydrogen_fuel, nrow(df_hydrogen)),

@@ -79,18 +79,16 @@ One row per unit that the model dispatches, from the tables that build them (con
 `heat_rate` (MMBtu/MWh) and `no_load` (MMBtu/h). A wind unit's type comes from wind_type; a neighbor's merged wind or
 solar unit, whose `technology` is its kind (merge_by_bus), has the type `wind` or `solar`. Fuel is counted for New
 York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units with a
-`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. The
-hydrogen units' fuel, New York's and the neighbors', is `hydrogen_fuel`: "hydrogen", or "rng" for renewable natural
-gas, whose CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU). The Shed_
-units, the Sources and the flexible demand devices are not units here. Stops with an error, before the simulation
+`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. A counted
+fuel "hydrogen" becomes `hydrogen_fuel`: "hydrogen", or "rng" for renewable natural gas, whose CO2 is biogenic
+(BIOGENIC_CO2_KG_PER_MMBTU); FULL_SIMULATION.jl checks the option. The Shed_ units, the Sources and the flexible
+demand devices are not units here. Stops with an error, before the simulation
 starts, if a unit name repeats, wind_type gives no type for a wind unit, or a counted fuel has no CO2 factor in
 CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
                       neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing,
                       hydrogen_fuel="hydrogen")
-    hydrogen_fuel in HYDROGEN_FUELS ||
-        error("hydrogen_fuel must be one of $(join(repr.(HYDROGEN_FUELS), ", ")), not $(repr(hydrogen_fuel))")
     cat = DataFrame(unit=String[], type=String[], zone=String[], bus=Int[], capacity_mw=Float64[], fuel=String[],
                     heat_rate=Float64[], no_load=Float64[])
     add!(unit, type, zone, bus, cap; fuel="", heat_rate=0.0, no_load=0.0) =

@@ -81,8 +81,10 @@ const CO2_KG_PER_MMBTU = Dict(
     "Coal" => 95.52, "hydrogen" => 0.0, "rng" => 0.0,
 )
 
-# kg biogenic CO2 per MMBtu: renewable natural gas is methane, so it emits natural gas's 53.06 kg per MMBtu (as above)
-const BIOGENIC_CO2_KG_PER_MMBTU = Dict("rng" => 53.06)
+# kg biogenic CO2 per MMBtu of renewable natural gas: 52.07, from 40 CFR 98 subpart C, table C-1, row "Biogas
+# (captured methane)". Upgraded RNG is near-pure methane, which we assume this row fits better than pipeline natural
+# gas's 53.06.
+const BIOGENIC_CO2_KG_PER_MMBTU = Dict("rng" => 52.07)
 
 # The fuel of the hydrogen units with each value of the option hydrogen_fuel
 const HYDROGEN_FUELS = ("hydrogen", "rng")
@@ -442,8 +444,9 @@ function export_network_flows(res, sys, path; interface_ratio=nothing, line_rati
         join(["$(c) $(round(sum(byzone[!, c]); digits=1)) MWh" for c in sort(neighbor_regions)], ", ")
     println("Network outputs in $(path): $(nrow(branches)) branches, $(ncol(zf) - 1) zone pairs; zonal shedding " *
             "$(round(shed_total; digits=1)) MWh; reference-bus unserved " *
-            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; CO2 " *
-            "$(round(sum(co2_unit.co2_t); digits=1)) t" * neighbor_shed)
+            "$(round(sum(byzone.reference_bus_unserved_mw); digits=1)) MWh; fossil CO2 " *
+            "$(round(sum(co2_unit.co2_t); digits=1)) t, biogenic CO2 " *
+            "$(round(sum(co2_unit.co2_biogenic_t); digits=1)) t" * neighbor_shed)
     return
 end
 
