@@ -306,6 +306,9 @@ add MbedTLS_jll
 - `load_scaling`: multipliers for the four load series in `time_series/<CLIMATE_SCENARIO>`: `base` for
   `load_baseline_<YEAR>.csv`, `res` for `load_resstock_<YEAR>.csv`, `com` for `load_comstock_<YEAR>.csv` and `ev` for
   `load_ev_<YEAR>.csv`.
+- `ny_load_multiplier`: a number that multiplies New York's load after `load_scaling`, so that a sensitivity run can
+  change the load by a share without restating a run's levels: 1.05 raises every hour's load at every New York bus by
+  5%. Distributed solar, small hydro and the neighbors' load are unchanged. Default 1.0.
 - `interconnect_prices`: the cost of importing energy from the neighboring systems, in $/MWh, one price per system
   (the `interface` column of `config/grid/external_interconnects.csv`: PJM, NEISO, IESO, HQ), the same in every hour;
   a negative price is set to 0. Raise or lower them to test how much the results depend on imports. In `test_run`
