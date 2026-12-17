@@ -17,18 +17,23 @@ include(joinpath(@__DIR__, "..", "src", "zonal_results.jl"))
     @test_throws KeyError unit_co2("wood", 100.0)
 end
 
-# New York's gas and hydrogen units, a neighbor's hydrogen unit with a fuel price (whose fuel is counted) and a
-# neighbor's hydrogen unit with a constant cost (whose fuel is not)
+# New York's gas and hydrogen units, and neighbor units: a hydrogen unit with a fuel price; hydrogen units with a
+# constant cost and a heat rate, one with ACORN's fuel name "hydrogen" and one with genx-tools' "Hydrogen" (both
+# counted as hydrogen); and a unit burning renewable natural gas at a constant cost, as genx-tools adds them
 function catalog(hydrogen_fuel)
     none(cols...) = DataFrame([c => [] for c in cols])
     thermal = DataFrame(Name=["CC_1"], UnitType=["Combined Cycle"], FuelType=["NG"], zone=["J"], bus_id=[1],
                         Pmax=[300.0], HeatRateLM_1=[7.0], HeatRateLM_0=[50.0])
     hydrogen = DataFrame(name=["H2_1"], zone=["K"], bus_id=[2], pmax=[200.0], hydrogen_heat_rate=[6.08])
-    neighbor_units = DataFrame(unit=["PJM_h2_1", "ISONE_h2_1"], technology=["thermal", "thermal"],
-                               region=["PJM_East", "ISONE"], bus=[3, 4], pmax_mw=[100.0, 50.0])
-    neighbor_thermal = DataFrame(Name=["PJM_h2_1", "ISONE_h2_1"], UnitType=["Combined Cycle", "Combined Cycle"],
-                                 FuelType=["hydrogen", "hydrogen"], HeatRateLM_1=[6.5, 6.5], HeatRateLM_0=[0.0, 0.0],
-                                 fuel_price_column=["h2_price", missing])
+    names = ["PJM_h2_1", "ISONE_h2_1", "IESO_h2_1", "IESO_added_rng_ct_1"]
+    neighbor_units = DataFrame(unit=names, technology=fill("thermal", 4),
+                               region=["PJM_East", "ISONE", "IESO", "IESO"], bus=[3, 4, 5, 5],
+                               pmax_mw=[100.0, 50.0, 80.0, 60.0])
+    neighbor_thermal = DataFrame(Name=names, UnitType=["Combined Cycle", "Combined Cycle", "Combustion Turbine",
+                                                       "Combustion Turbine"],
+                                 FuelType=["hydrogen", "hydrogen", "Hydrogen", "rng"],
+                                 HeatRateLM_1=[6.5, 6.5, 9.5, 9.7], HeatRateLM_0=zeros(4),
+                                 fuel_price_column=["h2_price", missing, missing, missing])
     kw = hydrogen_fuel === nothing ? (;) : (; hydrogen_fuel)   # nothing: the default
     return unit_catalog(; thermal, nuclear=none(:Name, :zone, :bus_id, :Pmax), hydrogen,
                         hydro_large=none(:Name, :zone, :bus_id), hydro_cap=Dict{String, Float64}(),
@@ -40,9 +45,15 @@ fuel_of(cat) = Dict(zip(cat.unit, cat.fuel))
 
 @testset "the hydrogen units' fuel" begin
     @test fuel_of(catalog(nothing)) == Dict("CC_1" => "Natural Gas", "H2_1" => "hydrogen", "PJM_h2_1" => "hydrogen",
-                                            "ISONE_h2_1" => "")
+                                            "ISONE_h2_1" => "hydrogen", "IESO_h2_1" => "hydrogen",
+                                            "IESO_added_rng_ct_1" => "rng")
     rng = catalog("rng")
-    @test fuel_of(rng) == Dict("CC_1" => "Natural Gas", "H2_1" => "rng", "PJM_h2_1" => "rng", "ISONE_h2_1" => "")
-    # The units keep their generation type; only the fuel changes
-    @test Dict(zip(rng.unit, rng.type))["H2_1"] == "hydrogen"
+    @test fuel_of(rng) == Dict("CC_1" => "Natural Gas", "H2_1" => "rng", "PJM_h2_1" => "rng", "ISONE_h2_1" => "rng",
+                               "IESO_h2_1" => "rng", "IESO_added_rng_ct_1" => "rng")
+    # The units keep their generation type; only the fuel changes. A turbine burning renewable natural gas is a gas
+    # turbine, and its heat rate is counted.
+    type = Dict(zip(rng.unit, rng.type))
+    @test type["H2_1"] == "hydrogen" && type["IESO_h2_1"] == "hydrogen" && type["IESO_added_rng_ct_1"] == "gas_ct"
+    @test only(rng.heat_rate[rng.unit .== "IESO_added_rng_ct_1"]) == 9.7
+    @test only(rng.heat_rate[rng.unit .== "IESO_h2_1"]) == 9.5
 end

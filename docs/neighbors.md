@@ -154,10 +154,11 @@ The columns ACORN reads are `region`, `bus_id` and `share` (loads); `Name`, `bus
 
 It warns if a capacity factor is above 1, or if a thermal unit's `FuelType` is not one ACORN knows (the unit is then
 recorded as fuel OTHER). In `zonal.nc` and `unit_summary.csv`, a neighbor's thermal unit has a generation type from its
-`UnitType` and `FuelType` (`docs/outputs.md`), and its fuel and CO2 are counted only if it has a `fuel_price_column` and
-a fuel that ACORN knows. For results written before schema version 3, `scripts/compare_runs.py` takes New York's
-hydrogen peak from every thermal unit whose name starts with `Hydrogen_`, so a neighbor hydrogen unit needs a name that
-starts otherwise.
+`UnitType` and `FuelType` (`docs/outputs.md`), and its fuel and CO2 are counted only if it has a fuel that ACORN knows
+and either a `fuel_price_column` or a constant cost and a positive heat rate. ACORN reads `FuelType` Hydrogen as its
+own `hydrogen`, which `hydrogen_fuel: "rng"` counts as renewable natural gas. For results written before schema
+version 3, `scripts/compare_runs.py` takes New York's hydrogen peak from every thermal unit whose name starts with
+`Hydrogen_`, so a neighbor hydrogen unit needs a name that starts otherwise.
 
 Outputs, besides the usual files:
 - `neighbors.csv`: per region and hour, load, generation by technology (thermal, wind, solar, hydro), storage discharge

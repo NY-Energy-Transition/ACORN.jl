@@ -41,8 +41,9 @@ end
 The generation type of a thermal unit from its `UnitType` and `FuelType` (thermal_config.csv): `nuclear` for
 `FuelType` Nuclear or Uranium (as genx-tools writes the neighbors' nuclear) or `UnitType` Nuclear; `hydrogen` and
 `coal` by fuel; `gas_oil_steam` for a steam turbine burning natural gas or oil; `oil` for any other unit
-burning Fuel Oil 2, Fuel Oil 6 or Kerosene; `gas_cc` for a natural gas combined cycle; `gas_ct` for a natural gas
-combustion turbine, jet engine or internal combustion engine; `other_thermal` otherwise.
+burning Fuel Oil 2, Fuel Oil 6 or Kerosene; `gas_cc` for a combined cycle burning natural gas or renewable natural gas
+(`FuelType` rng); `gas_ct` for a combustion turbine, jet engine or internal combustion engine burning either;
+`other_thermal` otherwise.
 """
 function thermal_type(unit_type, fuel)
     u = lowercase(strip(string(unit_type)))
@@ -50,7 +51,7 @@ function thermal_type(unit_type, fuel)
     (f in ("nuclear", "uranium") || u == "nuclear") && return "nuclear"
     f == "hydrogen" && return "hydrogen"
     f == "coal" && return "coal"
-    gas = f in ("natural gas", "ng")
+    gas = f in ("natural gas", "ng", "rng")      # renewable natural gas burns in the same turbines
     oil = f in ("fuel oil 2", "fuel oil 6", "kerosene")
     (gas || oil) && u == "steam turbine" && return "gas_oil_steam"
     oil && return "oil"
@@ -78,13 +79,15 @@ One row per unit that the model dispatches, from the tables that build them (con
 `capacity_mw` (Pmax, or a storage unit's power) and, for a unit whose fuel is counted, `fuel` (otherwise ""),
 `heat_rate` (MMBtu/MWh) and `no_load` (MMBtu/h). A wind unit's type comes from wind_type; a neighbor's merged wind or
 solar unit, whose `technology` is its kind (merge_by_bus), has the type `wind` or `solar`. Fuel is counted for New
-York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units with a
-`fuel_price_column`; the neighbors' units with a constant marginal cost (COST_1) burn no fuel in the model. A counted
-fuel "hydrogen" becomes `hydrogen_fuel`: "hydrogen", or "rng" for renewable natural gas, whose CO2 is biogenic
-(BIOGENIC_CO2_KG_PER_MMBTU); FULL_SIMULATION.jl checks the option. The Shed_ units, the Sources and the flexible
-demand devices are not units here. Stops with an error, before the simulation
-starts, if a unit name repeats, wind_type gives no type for a wind unit, or a counted fuel has no CO2 factor in
-CO2_KG_PER_MMBTU.
+York's thermal and hydrogen units, as in co2_by_unit.csv, and for the neighbors' thermal units whose fuel has a CO2
+factor and that have a `fuel_price_column` or, with a constant marginal cost (COST_1), a positive heat rate
+(HeatRateLM_1), such as genx-tools' units burning hydrogen (`FuelType` Hydrogen, read as "hydrogen") or renewable
+natural gas (`FuelType` rng). The neighbors' nuclear and biomass units, as genx-tools writes them, have a constant cost
+and a heat rate, but their fuels (Uranium, Biomass) have no CO2 factor, so their fuel is not counted. A counted fuel
+"hydrogen", New York's or a neighbor's, becomes `hydrogen_fuel`: "hydrogen", or "rng" for renewable natural gas, whose
+CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU); FULL_SIMULATION.jl checks the option. The Shed_ units, the Sources and
+the flexible demand devices are not units here. Stops with an error, before the simulation starts, if a unit name
+repeats, wind_type gives no type for a wind unit, or a counted fuel has no CO2 factor in CO2_KG_PER_MMBTU.
 """
 function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind, solar_upv, storage, pumped,
                       neighbor_units=nothing, neighbor_thermal=nothing, neighbor_renewable=nothing,
@@ -138,12 +141,16 @@ function unit_catalog(; thermal, nuclear, hydrogen, hydro_large, hydro_cap, wind
                 r = th[u.unit]
                 priced = !ismissing(r.fuel_price_column) && !isempty(strip(string(r.fuel_price_column)))
                 # build_neighbors! accepts a priced unit whose fuel ACORN does not know (with a warning); its fuel
-                # and CO2 are not counted
-                known = haskey(CO2_KG_PER_MMBTU, string(r.FuelType))
+                # and CO2 are not counted. A unit with a constant cost counts its fuel if ACORN knows the fuel and the
+                # unit has a heat rate. genx-tools' Hydrogen is ACORN's hydrogen, which hydrogen_fuel relabels below.
+                fuel = string(r.FuelType)
+                lowercase(fuel) == "hydrogen" && (fuel = "hydrogen")
+                known = haskey(CO2_KG_PER_MMBTU, fuel)
                 priced && !known && push!(uncounted, u.unit)
-                counted = priced && known
+                burns = !ismissing(r.HeatRateLM_1) && Float64(r.HeatRateLM_1) > 0
+                counted = known && (priced || burns)
                 add!(u.unit, thermal_type(r.UnitType, r.FuelType), u.region, u.bus, u.pmax_mw;
-                     fuel=counted ? string(r.FuelType) : "", heat_rate=counted ? r.HeatRateLM_1 : 0.0,
+                     fuel=counted ? fuel : "", heat_rate=counted ? r.HeatRateLM_1 : 0.0,
                      no_load=counted ? r.HeatRateLM_0 : 0.0)
             else
                 add!(u.unit, by_technology[u.technology], u.region, u.bus, u.pmax_mw)
