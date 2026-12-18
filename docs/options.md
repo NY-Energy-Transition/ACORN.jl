@@ -177,6 +177,24 @@ Each optional key has the default given with it. `src/network_options.jl` descri
   type, in fractions of Pmax. `{"nuclear": {"up": 0.25, "down": 0.25}}` gives the `Ramp_Up_Percentage` and
   `Ramp_Dn_Percentage` of nuclear in the GenX cases that ny-energy-transition builds runs from (`Thermal.csv`). A unit
   with a floor whose type has no entry keeps its table's ramp limit (`maxRamp10`). Default: no entries.
+- `thermal_derating`, with `"full_load_dispatch"`: `false` (default) or a quantile q between 0 and 1. In each hour a
+  unit of `thermal_config.csv`, `nuclear_config.csv` and `hydrogen_config.csv` (and, with `neighbors: "nodes"`, each
+  neighbor thermal unit) produces at most its available share of Pmax, and a unit with a floor at least its floor
+  times that share.
+  - A unit's share out follows its type's forced outage rate at the hour's temperature in its zone or region. The rates
+    are Table 5 of Murphy, Lavin and Apt (2020, Applied Energy 262, 114424, doi:10.1016/j.apenergy.2019.114424):
+    capacity-weighted rates, forced deratings included, for PJM's generators in 1995–2018, from −15 to 35 °C in 5 °C
+    steps. Rates are interpolated between steps and held at the end values outside them.
+  - Types: combined cycles and hydrogen units take the CC rates; combustion turbines and jet engines CT; internal
+    combustion DS; steam turbines ST (PJM's are mostly coal); nuclear NU.
+  - Each fleet (New York, ISO-NE, IESO, PJM) loses the q quantile of its capacity out, from a normal approximation
+    in which generators fail independently given the temperatures, shared among its units in proportion to their
+    rates. Rows of New York's tables are single generators; the hydrogen and neighbor units aggregate generators of
+    PJM's mean size for their type. At 0.5 each unit's share out is its rate. At 0.9, every hour has the capacity out
+    that is exceeded one time in ten at its temperatures, so q above 0.5 is a stress case, not an expected year.
+  - Needs the series `temperature_<year>.csv` (°C; columns A–K, ISONE, IESO, PJM_East and PJM_Rest), and the
+    previous year's with `overlap_days`; ny-energy-transition's `workflow/load/temperature_series.jl` writes them.
+    The log prints each fleet's mean and lowest available share (`src/model/thermal_derating.jl`).
 
 ### Storage and hydro
 

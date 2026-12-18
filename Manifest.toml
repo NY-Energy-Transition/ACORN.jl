@@ -2,13 +2,13 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "121f93ddcfb056942213ca16355dd7f393c44e6e"
+project_hash = "6c9f9e66a62d32f4b9bdc7626c0d09814ac8169b"
 
 [[deps.ACORN]]
 deps = ["CSV", "DataFrames", "Dates", "Gurobi", "HiGHS", "HydroPowerSimulations", "InfrastructureSystems", "JSON", "JuMP", "Logging", "MbedTLS_jll", "NCDatasets", "PowerNetworkMatrices", "PowerSimulations", "PowerSystems", "Statistics", "StorageSystemsSimulations", "TimeSeries"]
 path = "."
 uuid = "6831b36e-9fb3-4813-a18c-92afbe8690d5"
-version = "0.1.0"
+version = "0.6.0"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "5970c86505ae9c07bf5bc521ef2bbbb3849e8b7b"
@@ -365,9 +365,9 @@ version = "1.11.0"
 
 [[deps.Distributions]]
 deps = ["AliasTables", "FillArrays", "LinearAlgebra", "PDMats", "Printf", "QuadGK", "Random", "Roots", "SpecialFunctions", "Statistics", "StatsAPI", "StatsBase", "StatsFuns"]
-git-tree-sha1 = "d2facc77c08c1c2bfb1a77c148edd05b3db5410b"
+git-tree-sha1 = "478d3450b1cc56521d1d99ad923acf43f8813c6d"
 uuid = "31c24e10-a181-5473-b8eb-7969acd0382f"
-version = "0.25.130"
+version = "0.25.134"
 
     [deps.Distributions.extensions]
     DistributionsChainRulesCoreExt = "ChainRulesCore"

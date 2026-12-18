@@ -118,6 +118,9 @@ thermal_formulation  = get(config, "thermal_formulation", "basic_dispatch")
 output_floor         = get(config, "output_floor", "practice")
 ny_output_floor      = get(config, "ny_output_floor", nothing)
 floor_ramp           = get(config, "floor_ramp", Dict{String, Any}())
+# false, or the quantile of each fleet's capacity in forced outage at the hour's temperature
+# (src/model/thermal_derating.jl)
+thermal_derating     = get(config, "thermal_derating", false)
 source_reservation   = get(config, "source_reservation", true)
 # Multiplies New York's load after load_scaling (distributed solar, small hydro and the neighbors' load unchanged)
 ny_load_multiplier   = get(config, "ny_load_multiplier", 1.0)
@@ -192,6 +195,10 @@ output_floor in ACORN.OUTPUT_FLOORS ||
     error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", ")), not $(repr(output_floor)); " *
           "a fraction of Pmax for New York's nuclear units goes in ny_output_floor")
 ny_output_floor = ACORN.check_ny_output_floor(ny_output_floor)
+thermal_derating = ACORN.check_thermal_derating(thermal_derating)
+thermal_derating !== nothing && thermal_formulation != "full_load_dispatch" &&
+    error("thermal_derating needs thermal_formulation \"full_load_dispatch\": PowerSimulations' other dispatch " *
+          "formulations ignore an availability series")
 ny_load_multiplier isa Real && !(ny_load_multiplier isa Bool) && isfinite(ny_load_multiplier) &&
     ny_load_multiplier >= 0 ||
     error("ny_load_multiplier must be a number of at least 0, not $(repr(ny_load_multiplier))")
@@ -208,6 +215,7 @@ if !internal_slack && !zonal_shedding
 end
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
         "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
+        "thermal derating=$(thermal_derating === nothing ? "off" : "quantile $(thermal_derating)"), " *
         "solver=$(solver_name), results=$(results_detail)")
 println("Flexible demand: " * join([s.fraction > 0 ?
     "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
@@ -896,6 +904,29 @@ if thermal_formulation == "full_load_dispatch"
                 "$(round(r.ramp_down_mw_per_h; digits=1)) down")
     end
 end
+# thermal_derating: each thermal unit's available share of its capacity in each hour, from the hour's temperature in its
+# zone or region (temperature_<year>.csv) and the forced outage rates of src/model/thermal_derating.jl, at the quantile
+# thermal_derating of each fleet's capacity out
+if thermal_derating !== nothing
+    isfile(series_path(year_series, "temperature")) ||
+        error("thermal_derating needs the series temperature_$(sim_year).csv (New York's zones and the neighbor " *
+              "regions, in °C), which is not in the series folder")
+    derating_temperature = read_hourly_csv(year_series, "temperature")
+    nrow(derating_temperature) == n_hours ||
+        error("temperature_$(sim_year).csv: $(nrow(derating_temperature)) hours for the model's $(n_hours)")
+    derated_units = ACORN.derating_units(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen,
+        neighbor_units=neighbors === nothing ? nothing : neighbors.units,
+        neighbor_thermal=neighbors === nothing ? nothing :
+                         CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame))
+    derating_available = ACORN.availability(derated_units, derating_temperature, thermal_derating)
+    ACORN.attach_derating!(sys, derated_units, derating_available, model_hours())
+    println("Thermal derating at quantile $(thermal_derating): $(nrow(derated_units)) units")
+    for r in eachrow(ACORN.derating_summary(derated_units, derating_available, collect(model_hours())))
+        println("  $(r.fleet): $(round(r.capacity_mw; digits=0)) MW, available " *
+                "$(round(100 * r.mean_available; digits=1))% on average, " *
+                "$(round(100 * r.min_available; digits=1))% at the lowest ($(r.min_hour))")
+    end
+end
 # Each zone's load before and after distributed solar and small hydro are subtracted (the neighbors' load has nothing
 # subtracted)
 load_stages = Dict(z => (gross=zone_totals[z], dpv=get(dpv_z, z, zeros(n_hours)),
@@ -1085,7 +1116,14 @@ template_uc = PSI.template_unit_commitment(;
 )
 
 branch_duals = price_duals ? [FlowRateConstraint] : DataType[]
-set_device_model!(template_uc, ThermalStandard, THERMAL_FORMULATIONS[thermal_formulation])
+if thermal_derating === nothing
+    set_device_model!(template_uc, ThermalStandard, THERMAL_FORMULATIONS[thermal_formulation])
+else
+    # The availability series becomes the units' ActivePowerTimeSeriesParameter (src/model/thermal_derating.jl)
+    set_device_model!(template_uc, DeviceModel(ThermalStandard, ACORN.ThermalFullLoadDispatch;
+        time_series_names=merge(PSI.get_default_time_series_names(ThermalStandard, ACORN.ThermalFullLoadDispatch),
+                                Dict{Any, String}(PSI.ActivePowerTimeSeriesParameter => ACORN.DERATING_SERIES))))
+end
 set_device_model!(template_uc, DeviceModel(PSY.Source, ImportExportSourceModel;
                                            attributes=Dict{String, Any}("reservation" => source_reservation)))
 set_device_model!(template_uc, StandardLoad, StaticPowerLoad)
@@ -1273,6 +1311,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
                           "ny_output_floor" => thermal_formulation == "full_load_dispatch" ? ny_output_floor : nothing,
                           "floor_ramp" => thermal_formulation == "full_load_dispatch" ? floor_ramp : nothing,
+                          "thermal_derating" => thermal_derating,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
                           "ny_load_multiplier" => ny_load_multiplier,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
