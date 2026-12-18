@@ -8,7 +8,9 @@ Lavin and Apt (2020), Resource adequacy implications of temperature-dependent el
 Energy 262, 114424, doi:10.1016/j.apenergy.2019.114424, Table 5, which evaluates the models of Murphy, Sowell and Apt
 (2019), Applied Energy 253, 113513, doi:10.1016/j.apenergy.2019.113513. CC is combined cycle, CT simple cycle, DS
 diesel, NU nuclear and ST steam (in PJM mostly coal). The table's hydro column is left out: only thermal units are
-derated.
+derated. The rates are shares of nameplate capacity. Each generator's forced outages and deratings are counted at its
+average capacity reduction (Murphy, Sowell and Apt 2019, Procedure 4), as the table's unconditional rates, the
+equivalent forced outage factor, count a derating by the capacity it takes ("full-outage-equivalent" hours).
 """
 const OUTAGE_TEMPERATURES = -15.0:5.0:35.0
 const OUTAGE_RATES = Dict(
@@ -21,15 +23,18 @@ const OUTAGE_RATES = Dict(
 
 """
 The mean capacity (MW) of PJM's generators of each type in the data of Murphy, Sowell and Apt (2019): their total
-capacity over their number, from the supplement's Table A.2. It stands for the size of one generator in the units that
-aggregate several (the neighbors' and New York's hydrogen units).
+capacity over their number, from the supplement's Table A.2. The rates come from the outage reports of single
+generators, but New York's tables hold plants as well as single generators, and GenX's new units and the neighbors'
+units aggregate many. ACORN therefore treats each unit as generators of this size that fail independently, or as one
+generator if the unit is smaller.
 """
 const UNIT_SIZE_MW = Dict("CC" => 53_400 / 224, "CT" => 44_900 / 663, "DS" => 800 / 236, "NU" => 37_200 / 35,
                           "ST" => 119_500 / 443)
 
 """The generator type of OUTAGE_RATES for each `UnitType` of the thermal tables."""
-const OUTAGE_TYPES = Dict("Combined Cycle" => "CC", "Combustion Turbine" => "CT", "Jet Engine" => "CT",
-                          "Internal Combustion" => "DS", "Steam Turbine" => "ST", "Nuclear" => "NU")
+const OUTAGE_TYPES = Dict("Combined Cycle" => "CC", "Combined Cycle CCS" => "CC", "Combustion Turbine" => "CT",
+                          "Jet Engine" => "CT", "Internal Combustion" => "DS", "Steam Turbine" => "ST",
+                          "Nuclear" => "NU")
 
 """The name of the series that holds a derated unit's available share of its capacity in each hour."""
 const DERATING_SERIES = "max_active_power"
@@ -67,36 +72,36 @@ end
 
 One row per thermal unit to derate: `unit`, `type` (a key of OUTAGE_RATES), `column` (the column of the temperature
 series that sets its rate: its New York zone or its neighbor region), `fleet` ("NY", "ISONE", "IESO" or "PJM", PJM_East
-and PJM_Rest together), `capacity_mw` and `unit_mw`, the size of one of its generators. Each row of New York's thermal
-and nuclear tables is one generator; a hydrogen unit (a combined cycle) and a neighbor's unit aggregate generators of
-UNIT_SIZE_MW. `neighbor_units` is build_neighbors!'s table of units, and `neighbor_thermal` config/neighbors'
-thermal_config.csv. Stops if a unit's `UnitType` is not in OUTAGE_TYPES.
+and PJM_Rest together), `capacity_mw` and `unit_mw`, the size of one of its generators: its type's UNIT_SIZE_MW, or
+its capacity if that is smaller. `type` is CC for a hydrogen unit. `neighbor_units` is build_neighbors!'s table of
+units, and `neighbor_thermal` config/neighbors' thermal_config.csv. Stops if a unit's `UnitType` is not in
+OUTAGE_TYPES.
 """
 function derating_units(; thermal, nuclear, hydrogen, neighbor_units=nothing, neighbor_thermal=nothing)
     out = DataFrame(unit=String[], type=String[], column=String[], fleet=String[], capacity_mw=Float64[],
                     unit_mw=Float64[])
     unknown = String[]
-    function add!(unit, unit_type, column, fleet, cap; aggregate)
+    function add!(unit, unit_type, column, fleet, cap)
         type = get(OUTAGE_TYPES, string(unit_type), nothing)
         type === nothing && return push!(unknown, "$(unit) ($(unit_type))")
         cap = Float64(cap)
-        push!(out, (string(unit), type, string(column), fleet, cap, aggregate ? min(cap, UNIT_SIZE_MW[type]) : cap))
+        push!(out, (string(unit), type, string(column), fleet, cap, min(cap, UNIT_SIZE_MW[type])))
     end
     for r in eachrow(thermal)
-        add!(r.Name, r.UnitType, r.zone, "NY", r.Pmax; aggregate=false)
+        add!(r.Name, r.UnitType, r.zone, "NY", r.Pmax)
     end
     for r in eachrow(nuclear)
-        add!(r.Name, "Nuclear", r.zone, "NY", r.Pmax; aggregate=false)
+        add!(r.Name, "Nuclear", r.zone, "NY", r.Pmax)
     end
     for r in eachrow(hydrogen)
-        add!(r.name, "Combined Cycle", r.zone, "NY", r.pmax; aggregate=true)
+        add!(r.name, "Combined Cycle", r.zone, "NY", r.pmax)
     end
     if neighbor_units !== nothing
         types = Dict(string(r.Name) => string(r.UnitType) for r in eachrow(neighbor_thermal))
         for u in eachrow(neighbor_units)
             u.technology == "thermal" || continue
             fleet = startswith(u.region, "PJM") ? "PJM" : u.region
-            add!(u.unit, types[u.unit], u.region, fleet, u.pmax_mw; aggregate=true)
+            add!(u.unit, types[u.unit], u.region, fleet, u.pmax_mw)
         end
     end
     isempty(unknown) || error("thermal_derating has no forced outage rates for these units' types: " *
@@ -114,8 +119,11 @@ is out in an hour with the probability `outage_rate` of its type at the hour's t
 given the temperatures. A fleet's capacity out in an hour is then a sum of independent terms, with mean m = Σ c p and
 variance v = Σ c s p (1 - p) over its units (capacity c, generator size s, outage rate p); its quantile `q` is taken
 from the normal distribution with that mean and variance, Q = m + z_q √v, between 0 and the fleet's capacity. Each
-unit's share out is its rate times Q / m, at most 1, so that the fleet's capacity out is Q and each unit's share keeps
-its rate's proportion to the others'. At q = 0.5, z_q is 0 and each unit's share out is its rate.
+unit's share out is its rate times Q / m, at most 1, so that each unit's share keeps its rate's proportion to the
+others' and the fleet's capacity out is Q unless the cap of 1 binds, when it is less. At q = 0.5, z_q is 0 and each
+unit's share out is its rate. Murphy, Sowell and Apt (2019) count a generator's failures at their average size (78%
+of nameplate capacity on average, 96% at the median). Counting each as a full outage with probability p overstates v,
+by about 4% for failures of 96% and 30% for failures of 78% when p is near 0.03, and so overstates Q for q above 0.5.
 """
 function availability(units::DataFrame, temperature::DataFrame, q::Real)
     z = Distributions.quantile(Distributions.Normal(), q)
@@ -139,9 +147,42 @@ function availability(units::DataFrame, temperature::DataFrame, q::Real)
     return available
 end
 
+"""
+    check_temperature(temperature, stamps)
+
+The temperature series of a run (`temperature_<year>.csv` on the model's hours) without its `datetime` column. If the
+series has that column, it must equal `stamps`, the timestamp each row has in its own file on ACORN's 2019 calendar,
+so that an hour of the previous year's overlap is labeled in late December 2019. Every other column must hold numbers
+from -60 to 60 °C, with none missing. A file on another calendar, or in kelvin or °F, stops the run here.
+"""
+function check_temperature(temperature::DataFrame, stamps::AbstractVector{Dates.DateTime})
+    if "datetime" in names(temperature)
+        got = temperature.datetime
+        got = eltype(got) <: Dates.DateTime ? got : Dates.DateTime.(replace.(string.(got), " " => "T"))
+        length(got) == length(stamps) ||
+            error("the temperature series has $(length(got)) hours, not the model's $(length(stamps))")
+        k = findfirst(got .!= stamps)
+        k === nothing || error("the temperature series' hour $(k) is labeled $(got[k]), not $(stamps[k]); its files " *
+                               "must be on ACORN's 2019 calendar (8,760 hours from 2019-01-01T00:00, no 29 February)")
+    end
+    out = temperature[:, filter(!=("datetime"), names(temperature))]
+    for c in names(out)
+        col = out[!, c]
+        eltype(col) <: Real || error("the temperature series' column $(c) holds $(eltype(col)), not numbers " *
+                                     "(missing values or text)")
+        lo, hi = extrema(col)
+        -60 <= lo && hi <= 60 || error("the temperature series' column $(c) runs from $(lo) to $(hi); it must be in " *
+                                       "°C, from -60 to 60")
+    end
+    return out
+end
+
 # --- In the formulation: a unit with a DERATING_SERIES series is held at or below its capacity times the series, and
 # a unit with a floor at or above its floor times the series. The series becomes PowerSimulations'
-# ActivePowerTimeSeriesParameter, whose multiplier is the unit's capacity, so that it follows each step's hours.
+# ActivePowerTimeSeriesParameter, whose multiplier is the unit's capacity, so that it follows each step's hours. As in
+# PowerSimulations' commitment formulations, the limits apply to its range expressions: the upper limit to output plus
+# upward reserves (ActivePowerRangeExpressionUB), the floor to output minus downward reserves
+# (ActivePowerRangeExpressionLB).
 
 """The key of a derated unit's `ext` that holds its floor as a share of its capacity (attach_derating!)."""
 const FLOOR_SHARE = "derated_floor_share"
@@ -180,28 +221,34 @@ struct DeratedFloorConstraint <: PSI.ConstraintType end
 
 _derated(::Type{T}, devices) where {T} = IS.FlattenIteratorWrapper(T, [filter(is_derated, collect(devices))])
 
-_network_formulation(::PSI.NetworkModel{N}) where {N} = N
-
-# ArgumentConstructStage: the availability parameter, when the device model names the series
+# ArgumentConstructStage: the availability parameter of the derated units. A derated unit in a device model that does
+# not name DERATING_SERIES stops the build: its output would not be limited, and its floor, moved by attach_derating!,
+# would be lost.
 function _add_derating_parameters!(container, sys, model::PSI.DeviceModel{T}) where {T}
-    haskey(PSI.get_time_series_names(model), PSI.ActivePowerTimeSeriesParameter) || return
     derated = _derated(T, PSI.get_available_components(model, sys))
-    isempty(derated) || PSI.add_parameters!(container, PSI.ActivePowerTimeSeriesParameter, derated, model)
+    isempty(derated) && return
+    get(PSI.get_time_series_names(model), PSI.ActivePowerTimeSeriesParameter, nothing) == DERATING_SERIES ||
+        error("thermal_derating: $(length(derated)) $(T) units have the series $(DERATING_SERIES), but their " *
+              "device model does not name it for ActivePowerTimeSeriesParameter")
+    PSI.add_parameters!(container, PSI.ActivePowerTimeSeriesParameter, derated, model)
     return
 end
 
-# ModelConstructStage: output at most capacity times availability; a floor at most its share of that
+# ModelConstructStage: output plus upward reserves at most capacity times availability; output minus downward reserves
+# at least the floor's share of that
 function _add_derating_constraints!(container, sys, model::PSI.DeviceModel{T}, network_model) where {T}
-    PSI.has_container_key(container, PSI.ActivePowerTimeSeriesParameter, T) || return
     derated = _derated(T, PSI.get_available_components(model, sys))
+    isempty(derated) && return
+    PSI.has_container_key(container, PSI.ActivePowerTimeSeriesParameter, T) ||
+        error("thermal_derating: no availability parameter for $(length(derated)) derated $(T) units")
     PSI.add_parameterized_upper_bound_range_constraints(container, PSI.ActivePowerVariableTimeSeriesLimitsConstraint,
-        PSI.ActivePowerVariable, PSI.ActivePowerTimeSeriesParameter, derated, model,
-        _network_formulation(network_model))
+        PSI.ActivePowerRangeExpressionUB, PSI.ActivePowerTimeSeriesParameter, derated, model,
+        PSI.get_network_formulation(network_model))
     floored = [d for d in derated if get(PSY.get_ext(d), FLOOR_SHARE, 0.0) > 0]
     isempty(floored) && return
     param = PSI.get_parameter(container, PSI.ActivePowerTimeSeriesParameter(), T)
     mult = PSI.get_multiplier_array(param)
-    power = PSI.get_variable(container, PSI.ActivePowerVariable(), T)
+    lower = PSI.get_expression(container, PSI.ActivePowerRangeExpressionLB(), T)
     time_steps = PSI.get_time_steps(container)
     con = PSI.add_constraints_container!(container, DeratedFloorConstraint(), T, PSY.get_name.(floored), time_steps)
     jump_model = PSI.get_jump_model(container)
@@ -210,7 +257,7 @@ function _add_derating_constraints!(container, sys, model::PSI.DeviceModel{T}, n
         share = PSY.get_ext(d)[FLOOR_SHARE]
         refs = PSI.get_parameter_column_refs(param, name)
         for t in time_steps
-            con[name, t] = JuMP.@constraint(jump_model, power[name, t] >= share * mult[name, t] * refs[t])
+            con[name, t] = JuMP.@constraint(jump_model, lower[name, t] >= share * mult[name, t] * refs[t])
         end
     end
     return
@@ -219,8 +266,8 @@ end
 """
     derating_summary(units, available, hours)
 
-A table of each fleet's thermal capacity and, over `hours`, its mean and lowest available share and the hour of the
-lowest, for the run's log.
+A table of each fleet's thermal capacity and, over `hours` (the rows of `available`), its mean and lowest available
+share and the hour of the lowest, for the run's log.
 """
 function derating_summary(units::DataFrame, available::AbstractMatrix, hours)
     out = DataFrame(fleet=String[], capacity_mw=Float64[], mean_available=Float64[], min_available=Float64[],

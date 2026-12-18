@@ -87,8 +87,9 @@ Sienna does not do the following, so ACORN does:
 - Thermal derating under dispatch. PowerSimulations limits a thermal unit's output by a `max_active_power` series only
   under fixed output and the unit commitment formulations. Its dispatch formulations (`ThermalStandardDispatch`,
   `ThermalCompactDispatch` and the generic dispatch constructors, which `basic_dispatch` uses) add no such
-  limit, so a derating series would be ignored without an error. `full_load_dispatch` adds the limit, and a floor
-  that follows it, for `thermal_derating`, which requires that formulation.
+  limit, so a derating series would be ignored without an error. For `thermal_derating`, which requires it,
+  `full_load_dispatch` adds the limit and a floor that follows it. As in the commitment formulations, the limit
+  applies to a unit's output plus its upward reserves, and the floor to its output minus its downward reserves.
 - New York's rules: the map from zone and fuel to price column, the interconnect prices, CO2 factors, and the output
   files by zone, interface and tie.
 

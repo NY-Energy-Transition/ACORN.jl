@@ -861,14 +861,14 @@ if neighbor_nodes
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
+neighbor_thermal = neighbors === nothing ? nothing :
+                   CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame)
 # Every unit the model dispatches, with its generation or storage type and fuel, for zonal.nc and unit_summary.csv; it
 # stops here, before the simulation, if a fuel has no CO2 factor
 unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen, hydro_large=df_hydro_large,
     hydro_cap=hydro_cap, wind=df_wind, solar_upv=df_solar_upv, storage=df_storage, pumped=df_pump,
     neighbor_units=neighbors === nothing ? nothing : neighbors.units,
-    neighbor_thermal=neighbors === nothing ? nothing :
-                     CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
-    neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable, hydrogen_fuel)
+    neighbor_thermal, neighbor_renewable=neighbors === nothing ? nothing : neighbors.renewable, hydrogen_fuel)
 let bus_zone = Dict(Int(r.busIdx) => string(r.zone) for r in eachrow(df_bus))
     moved = [u for (u, b, z) in zip(unit_types.unit, unit_types.bus, unit_types.zone) if get(bus_zone, b, z) != z]
     isempty(moved) || @warn "zonal.nc and unit_summary.csv place these units in their bus's zone, which differs from " *
@@ -883,8 +883,6 @@ if thermal_formulation == "full_load_dispatch"
         ACORN.price_at_full_load!(thermal_units, [pmax[u] for u in thermal_units.unit])
     end
     ACORN.price_at_full_load!(unit_types, unit_types.capacity_mw)
-    neighbor_thermal = neighbors === nothing ? nothing :
-                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame)
     floored = ACORN.set_floors!(sys, ACORN.read_floors(output_floor, df_nuclear, neighbor_thermal;
                                                        ny_floor=ny_output_floor), unit_types; ramp=floor_ramp)
     println("Output floors (" * (ny_output_floor === nothing ? "output_floor $(repr(output_floor))" :
@@ -911,17 +909,19 @@ if thermal_derating !== nothing
     isfile(series_path(year_series, "temperature")) ||
         error("thermal_derating needs the series temperature_$(sim_year).csv (New York's zones and the neighbor " *
               "regions, in °C), which is not in the series folder")
-    derating_temperature = read_hourly_csv(year_series, "temperature")
-    nrow(derating_temperature) == n_hours ||
-        error("temperature_$(sim_year).csv: $(nrow(derating_temperature)) hours for the model's $(n_hours)")
+    # Each row's label in its own file: the previous year's last hours, the year's, the next year's first hours (a
+    # Vector: an empty slice of the DateTime range fails)
+    let stamps = collect(TIMESTAMPS_2019)
+        global derating_temperature = ACORN.check_temperature(read_series(year_series, "temperature"),
+            vcat(stamps[(end - year_series.before + 1):end], stamps, stamps[1:year_series.after]))
+    end
     derated_units = ACORN.derating_units(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen,
-        neighbor_units=neighbors === nothing ? nothing : neighbors.units,
-        neighbor_thermal=neighbors === nothing ? nothing :
-                         CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame))
+        neighbor_units=neighbors === nothing ? nothing : neighbors.units, neighbor_thermal)
     derating_available = ACORN.availability(derated_units, derating_temperature, thermal_derating)
     ACORN.attach_derating!(sys, derated_units, derating_available, model_hours())
-    println("Thermal derating at quantile $(thermal_derating): $(nrow(derated_units)) units")
-    for r in eachrow(ACORN.derating_summary(derated_units, derating_available, collect(model_hours())))
+    println("Thermal derating at quantile $(thermal_derating): $(nrow(derated_units)) units; in the year's hours:")
+    year_rows = (year_series.before + 1):(year_series.before + YEAR_HOURS)
+    for r in eachrow(ACORN.derating_summary(derated_units, derating_available[year_rows, :], TIMESTAMPS_2019))
         println("  $(r.fleet): $(round(r.capacity_mw; digits=0)) MW, available " *
                 "$(round(100 * r.mean_available; digits=1))% on average, " *
                 "$(round(100 * r.min_available; digits=1))% at the lowest ($(r.min_hour))")

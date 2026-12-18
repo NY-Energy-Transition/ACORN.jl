@@ -16,9 +16,10 @@ PowerSimulations' dispatch formulations (as ThermalDispatchNoMin is):
   from one hour to the next by at most its `ramp_limits`, starting from its `active_power` before the first step
   (`set_floors!` sets the three). Any other unit runs from 0 to its `active_power_limits.max`.
 - With thermal_derating, a unit with a `max_active_power` series (`DERATING_SERIES`), its available share of its
-  capacity in each hour, produces at most its capacity times the series and, if it has a floor, at least its floor
-  times the series (src/model/thermal_derating.jl). The device model names the series for PowerSimulations'
-  `ActivePowerTimeSeriesParameter`; `attach_derating!` moves a derated unit's floor out of `active_power_limits.min`.
+  capacity in each hour, produces at most its capacity times the series less its upward reserves and, if it has a
+  floor, at least its floor times the series plus its downward reserves (src/model/thermal_derating.jl). The device
+  model names the series for PowerSimulations' `ActivePowerTimeSeriesParameter`; `attach_derating!` moves a derated
+  unit's floor out of `active_power_limits.min`.
 
 It supports the active-power network models (PTDF, copper plate, area balance), and units that burn fuel on a linear
 curve (`FuelCurve{LinearCurve}`, ACORN's fuel-burning units) or burn none (such as the Shed_ units, whose cost is a

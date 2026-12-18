@@ -24,5 +24,5 @@ StorageSystemsSimulations = "e2f1a126-19d0-4674-9252-42b2384f8e3c"
 TimeSeries = "9e3dc215-6440-5c97-bce1-76c03772f85e"
 
 [compat]
-Distributions = "0.25.134"
+Distributions = "0.25"
 MbedTLS_jll = "2.28.1010"
