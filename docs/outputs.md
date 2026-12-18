@@ -69,7 +69,7 @@ warm-up steps (below). Power is in MW and energy in MWh unless a column's name s
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |
 
 After a run, `scripts/co2_attribution.jl` adds `co2_summary.csv`, `co2_hourly.csv` and `co2_accounting.csv` to the
-year's folder (below).
+year's folder, and `scripts/hydrogen_balance.jl` adds `hydrogen_balance.csv` (below).
 
 In `timing.json`, `steps` is the number of the year's steps (the window's), and `objective_total` and
 `flexible_demand_shifted_mwh` cover only those steps; `execute_seconds` and `solve_seconds_total` include the warm-up
@@ -509,6 +509,51 @@ when `zonal.nc` has `co2_biogenic_t` and the upstream gases when `--upstream` gi
 | `ny_consumption_<c>_t`, `ny_consumption_<c>_from_<origin>_t` | emissions embodied in the hour's served load, in all and by origin |
 | `intensity_<c>_<partner>_t_per_mwh` | each partner's intensity |
 | `ny_storage_<c>_<type>_t` | each stock's emissions at the end of the hour |
+
+## hydrogen_balance.csv
+
+The run does not write this file, so it does not change the results schema either.
+`julia --project=. scripts/hydrogen_balance.jl <year folder> ...` reads a year's `zonal.nc` and writes
+`hydrogen_balance.csv` beside it, using `ACORN.hydrogen_balance` (`src/queries/hydrogen_balance.jl`). It compares the
+hydrogen that electrolysis of New York's curtailed wind and solar energy could make with the hydrogen New York's units
+burned: the shortfall is the hydrogen New York would buy, and the surplus is what it could spare for other uses, such
+as heating or transport. The query does not rerun the model. It assumes that electrolyzers taking only energy the run
+curtailed would leave the run's dispatch and prices as they are, and that they could take curtailed energy anywhere in
+their zone.
+
+Each New York zone is a pool, and so is New York as a whole ("NY"), as if hydrogen made in one zone could be used in
+any other without cost or loss. In each hour and zone, electrolysis takes the zone's curtailed energy of the chosen
+types, up to the zone's electrolyzer capacity when `--electrolyzers` gives a table of them. The script takes these
+options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--kwh-per-kg` | 55 | electricity per kg of hydrogen, in kWh: the 2022 status of a PEM (proton exchange membrane) electrolysis system's energy use in the U.S. Department of Energy's technical targets for PEM electrolysis; the 2026 target is 51 kWh/kg and the ultimate target 46 |
+| `--lhv` | off | count hydrogen at its lower heating value, 51,585 Btu/lb, instead of its higher heating value, 61,013 Btu/lb (both from the Department of Energy's Alternative Fuels Data Center) |
+| `--types` | `wind_onshore,wind_offshore,solar_upv` | the types whose curtailment counts: any of New York's curtailable types (`curtailed_mw` in `zonal.nc`, above) |
+| `--electrolyzers` | none | a CSV with columns `zone` and `mw`, each New York zone's electrolyzer capacity; a zone it leaves out has none, and without the file every curtailed MWh counts |
+
+`fuel_mmbtu` in `zonal.nc` comes from the units' heat rates (above), and neither ACORN's input tables nor GenX's
+documentation says whether those heat rates are on a higher or lower heating value basis. The default counts hydrogen
+at its higher heating value; with `--lhv`, the same kilograms count as 15% fewer MMBtu. With the defaults, each MWh
+that electrolysis uses makes 18.2 kg of hydrogen, or 2.45 MMBtu at the higher heating value. To convert the MMBtu
+columns to kg, divide them by 0.1345 MMBtu/kg at the higher heating value or 0.1137 MMBtu/kg at the lower.
+
+The file has one row per pool (the zones in `zonal.nc`'s order, then "NY") and period (each month, by the timestamps
+in `zonal.nc`, then the year). Months the run did not simulate have rows of 0.
+
+| Columns | Meaning |
+|---|---|
+| `pool`, `period` | the zone or "NY"; the month ("Jan" to "Dec") or "year" |
+| `curtailed_mwh` | the curtailed energy of the chosen types |
+| `electrolysis_mwh`, `electrolysis_peak_mw` | the part of it electrolysis uses, which is the electrolyzers' electricity demand, and its largest hourly value. Without `--electrolyzers`, a zone's peak is the capacity that would use every curtailed MWh of the period; New York's is the largest hourly sum over its zones, which is less than the zones' peaks added together when they fall in different hours |
+| `production_mmbtu` | the hydrogen made |
+| `use_mmbtu` | the hydrogen the pool's units burned: `fuel_mmbtu` of the fuel "hydrogen", and 0 with `hydrogen_fuel: "rng"` |
+| `shortfall_no_storage_mmbtu`, `surplus_no_storage_mmbtu` | use beyond production and production beyond use, summed hour by hour, as if no hydrogen could be stored |
+| `shortfall_with_storage_mmbtu`, `surplus_with_storage_mmbtu` | the same over the period's totals, as if hydrogen made in any hour of the period could be stored without loss for any other hour of it |
+
+With any storage that holds hydrogen only within the period, the shortfall and surplus would fall between the two
+pairs. The script prints New York's row for the year.
 
 ## Changes
 
