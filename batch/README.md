@@ -24,13 +24,13 @@ python batch/manifest.py batch/examples/test_run.toml        # writes batch/exam
 
 `manifest.py`'s docstring lists the spec keys. Each job reads `runs/<run>/config/`, `runs/<run>/simulation.json`, the
 fuel-price file that simulation.json names, and the `*_<year>.csv` files of its series folders (later folders replace
-earlier files of the same name), so a variant can swap one input, such as `tie_limits_<year>.csv`, by adding a
-folder. A job whose `overlap_days` is above 0 (from its options, or else from simulation.json) also copies the
-`*_<year - 1>.csv` and `*_<year + 1>.csv` files of the same folders, which the simulation reads for the overlap
-(`overlap_days` in `README.md`). Paths are relative to the data root: a checkout of this repository on a cluster, its
-copy on S3, or another repository that holds its own `runs/` and series folders (set `DATA_ROOT` to that repository
-and, on a site that runs jobs without the container, `CODE_ROOT` to a checkout of this one). Series folders that are
-not in git have to be made on the cluster or copied there.
+earlier files of the same name), so a variant can swap one input, such as `tie_limits_<year>.csv`, by adding a folder. A
+job whose `overlap_days` is above 0 (from its options, or else from simulation.json) also copies the `*_<year - 1>.csv`
+and `*_<year + 1>.csv` files of the same folders, which the simulation reads for the overlap (`overlap_days` in
+`docs/options.md`). Paths are relative to the data root: a checkout of this repository on a cluster, its copy on S3, or
+another repository that holds its own `runs/` and series folders (set `DATA_ROOT` to that repository and, on a site that
+runs jobs without the container, `CODE_ROOT` to a checkout of this one). Series folders that are not in git have to be
+made on the cluster or copied there.
 
 ## Results
 

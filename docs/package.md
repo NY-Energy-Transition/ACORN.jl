@@ -156,7 +156,7 @@ or unit (capacity factors), as in the series files now. ACORN reads such tables 
 
 `runs/test_run` (128 KB) ships in `data/ny/`. The 1983 series in `time_series/` (27 MB) become a Julia artifact,
 downloaded when first used, for the tests and examples. All weather years and TGW experiments, about 27 MB per year,
-belong in a separate data deposit with a function that downloads them. The README says the series come from
+belong in a separate data deposit with a function that downloads them. `docs/inputs.md` says the series come from
 britols/sienna_ny, and the large hydro series from collaborators' process-based model, but not how the others were
 made or under what license; both need checking before the series are redistributed.
 
