@@ -24,61 +24,14 @@
 # those hours can be added up to D - 1 hours later than its window allows (and load served early can be taken out up
 # to A - 1 hours later).
 
-# NYSERDA's values for 2040 (Current Policy case), as the GenX team passed them on, used for a component or field that
-# simulation.json leaves out. NYSERDA gives the same values for 2050. For 2030 and 2035 it gives an EV fraction of
-# 0.125 with 6-hour windows, and a residential heating fraction written as "0.033%" with 4-hour windows: as written, a
-# fraction of 0.00033, or 0.033 if the percent sign is a slip.
-const FLEX_COMPONENTS = ("ev", "res")
-const FLEX_DEFAULTS = Dict(
-    "ev" => (fraction=0.20, max_advance_hours=6, max_delay_hours=6),
-    "res" => (fraction=0.10, max_advance_hours=4, max_delay_hours=4),
-)
-const FLEX_FIELDS = ("fraction", "max_advance_hours", "max_delay_hours")
+# src/options.jl holds the flexible components (FLEX_COMPONENTS), the option's defaults (FLEX_DEFAULTS, NYSERDA's
+# values for 2040) and flexible_demand_settings, which reads the option.
+const FLEX_COMPONENTS = ACORN.FLEX_COMPONENTS
 
 # Each MWh taken out of its hour (d_t), whether it is served later or was served earlier, costs FLEX_SHIFT_COST $.
 # Without a cost, moving load between hours of equal cost would change nothing in the objective, and the solver could
 # return any of those solutions.
 const FLEX_SHIFT_COST = 0.01
-
-"""
-    flexible_demand_settings(spec, horizon)
-
-Read the settings of each flexible component (`ev`, `res`) from `spec`, simulation.json's `flexible_demand` object
-(`nothing` when the key is absent). A component or field that `spec` leaves out takes its value from FLEX_DEFAULTS.
-Stops with an error on an unknown component or field, a `fraction` outside [0, 1], or a window
-(`max_advance_hours`, `max_delay_hours`) that is not a whole number of hours from 0 to `horizon` - 1. Returns a Dict
-from component to (fraction, max_advance_hours, max_delay_hours).
-"""
-function flexible_demand_settings(spec, horizon)
-    spec === nothing && (spec = Dict{String, Any}())
-    spec isa AbstractDict || error("flexible_demand must be an object whose keys are \"ev\", \"res\" or both")
-    unknown = setdiff(collect(keys(spec)), collect(FLEX_COMPONENTS))
-    isempty(unknown) ||
-        error("flexible_demand: unknown component(s) $(join(unknown, ", ")); the flexible components are ev and res")
-    settings = Dict{String, NamedTuple{(:fraction, :max_advance_hours, :max_delay_hours), Tuple{Float64, Int, Int}}}()
-    for c in FLEX_COMPONENTS
-        s = get(spec, c, Dict{String, Any}())
-        s isa AbstractDict ||
-            error("flexible_demand.$(c) must be an object with any of the keys $(join(FLEX_FIELDS, ", "))")
-        bad = setdiff(collect(keys(s)), collect(FLEX_FIELDS))
-        isempty(bad) ||
-            error("flexible_demand.$(c): unknown key(s) $(join(bad, ", ")); the keys are $(join(FLEX_FIELDS, ", "))")
-        default = FLEX_DEFAULTS[c]
-        fraction = get(s, "fraction", default.fraction)
-        (fraction isa Real && !(fraction isa Bool) && 0 <= fraction <= 1) ||
-            error("flexible_demand.$(c).fraction must be a number from 0 to 1, not $(repr(fraction))")
-        hours = Int[]
-        for k in ("max_advance_hours", "max_delay_hours")
-            h = get(s, k, getproperty(default, Symbol(k)))
-            (h isa Integer && !(h isa Bool) && 0 <= h < horizon) ||
-                error("flexible_demand.$(c).$(k) must be a whole number of hours from 0 to $(horizon - 1), shorter " *
-                      "than the horizon ($(horizon) h), not $(repr(h))")
-            push!(hours, h)
-        end
-        settings[c] = (fraction=Float64(fraction), max_advance_hours=hours[1], max_delay_hours=hours[2])
-    end
-    return settings
-end
 
 """
     add_flexible_demand!(sys, settings, component_load, bus_load, bus_zone, base_power)

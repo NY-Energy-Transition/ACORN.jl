@@ -3,7 +3,8 @@ const SCRIPT_START = time()   # timing.json's first stage, packages, starts here
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
-import ACORN   # thermal_formulation "full_load_dispatch" (src/model/full_load_dispatch.jl)
+# the options (src/options.jl), thermal_formulation "full_load_dispatch" and thermal_derating (src/model/)
+import ACORN
 
 const PSY = PowerSystems
 const PSI = PowerSimulations
@@ -95,124 +96,56 @@ config_path = length(ARGS) >= 1 ? ARGS[1] : joinpath(ENV["RUN_DIR"], "simulation
 config = JSON.parsefile(config_path)
 
 climate_scenario   = ENV["CLIMATE_SCENARIO"]
-base_power         = Float64(config["base_power"])
-fuel_price_file = joinpath(ENV["PROJECT_DIR"], config["fuel_price_file"])
-load_shed_penalty = config["load_shed_penalty"]
 # sim_year passed as second argument from run_simulation.sh
 length(ARGS) >= 2 || error("Usage: julia FULL_SIMULATION.jl <config_path> <sim_year>")
 sim_year = parse(Int, ARGS[2])
 println("Processing year: $(sim_year)")
 
-# Options this fork adds to sienna_ny (described in src/network_options.jl); with a key missing, the model is
-# upstream sienna_ny's.
-transmission_ratings = get(config, "transmission_ratings", "static")
-tie_limits_mode      = get(config, "tie_limits", "static")
-neighbor_tie_caps    = get(config, "neighbor_tie_caps", "hourly")
-source_schedules     = get(config, "source_schedules", "none")
-internal_slack       = get(config, "internal_interface_slack", true)
-interface_penalty    = get(config, "interface_penalty", nothing)
-zonal_shedding       = get(config, "zonal_shedding", false)
-thermal_formulation  = get(config, "thermal_formulation", "basic_dispatch")
-# With full_load_dispatch: the floors of the units that must keep running, and their ramp limits by unit type;
-# ny_output_floor, a fraction of Pmax, replaces output_floor's column for New York's nuclear units
-output_floor         = get(config, "output_floor", "practice")
-ny_output_floor      = get(config, "ny_output_floor", nothing)
-floor_ramp           = get(config, "floor_ramp", Dict{String, Any}())
-# false, or the quantile of each fleet's capacity in forced outage at the hour's temperature
-# (src/model/thermal_derating.jl)
-thermal_derating     = get(config, "thermal_derating", false)
-source_reservation   = get(config, "source_reservation", true)
-# Multiplies New York's load after load_scaling (distributed solar, small hydro and the neighbors' load unchanged)
-ny_load_multiplier   = get(config, "ny_load_multiplier", 1.0)
-solver_name          = lowercase(get(config, "solver", "gurobi"))
-mip_gap              = Float64(get(config, "mip_gap", 1e-2))
-time_limit           = Float64(get(config, "time_limit", 10000.0))
-solver_threads       = get(config, "threads", nothing)
-start_step           = Int(get(config, "start_step", 1))
-max_steps            = get(config, "max_steps", nothing)
-price_duals          = get(config, "price_duals", false)
-export_price         = get(config, "export_price", 0.01)
-neighbors_mode       = get(config, "neighbors", "sources")
-neighbor_ev          = get(config, "neighbor_ev", false)
-neighbor_renewables  = get(config, "neighbor_renewables", "units")
-storage_discharge_cost = get(config, "storage_discharge_cost", 1.0)
-storage_reservation  = get(config, "storage_reservation", false)
-hydro_energy_periods = get(config, "hydro_energy_periods", false)
-external_buses       = get(config, "external_buses", false)
-warm_start           = get(config, "warm_start", false)
-branch_flow_limits   = get(config, "branch_flow_limits", "auto")
-monitored_branches   = get(config, "monitored_branches", "limited")
-# "zonal": zonal.nc and unit_summary.csv (src/zonal_results.jl) with ACORN's CSV files; "full" also writes
-# PowerSimulations' own tables to results.nc
-results_detail       = get(config, "results_detail", "zonal")
-# NYSERDA's 2040 values (FLEX_DEFAULTS in src/flexible_demand.jl) apply without the key and to any component or field
-# it leaves out
-flexible_demand      = flexible_demand_settings(get(config, "flexible_demand", nothing), config["horizon"])
-# Days of the previous and the next year's series around the year (src/year_overlap.jl); 0 simulates the year alone
-overlap_days         = get(config, "overlap_days", 0)
-# The fuel of the hydrogen units in the CO2 outputs, New York's and the neighbors' (FuelType Hydrogen): "hydrogen" (no
-# CO2) or "rng", renewable natural gas, whose CO2 goes to co2_biogenic_t and co2_by_unit.csv's co2_biogenic_t, not
-# co2_t. Dispatch is the same either way.
-hydrogen_fuel        = get(config, "hydrogen_fuel", "hydrogen")
-
-transmission_ratings in ("static", "dynamic") || error("transmission_ratings must be \"static\" or \"dynamic\"")
-export_price isa Real && export_price >= 0 || error("export_price must be a non-negative number (\$/MWh)")
-storage_discharge_cost isa Real && storage_discharge_cost >= 0 ||
-    error("storage_discharge_cost must be a non-negative number (\$/MWh)")
-storage_reservation isa Bool || error("storage_reservation must be true or false")
-warm_start isa Bool || error("warm_start must be true or false")
-branch_flow_limits in ("auto", "always") || error("branch_flow_limits must be \"auto\" or \"always\"")
-monitored_branches in ("limited", "all") || error("monitored_branches must be \"limited\" or \"all\"")
-hydro_energy_periods isa Bool || error("hydro_energy_periods must be true or false")
-external_buses isa Bool || error("external_buses must be true or false")
-!storage_reservation && storage_discharge_cost == 0 &&
-    @warn "storage_discharge_cost 0 without storage_reservation: a unit can charge and discharge in the same hour " *
-          "at no cost, so the storage results may show cycling that wastes energy"
-tie_limits_mode in ("static", "hourly") || error("tie_limits must be \"static\" or \"hourly\"")
-neighbor_tie_caps in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\"")
-source_schedules in ("none", "fixed") || error("source_schedules must be \"none\" or \"fixed\"")
-results_detail in ("zonal", "full") || error("results_detail must be \"zonal\" or \"full\"")
-hydrogen_fuel in HYDROGEN_FUELS || error("hydrogen_fuel must be \"hydrogen\" or \"rng\"")
-neighbors_mode in ("sources", "nodes") || error("neighbors must be \"sources\" or \"nodes\"")
+# Every option, checked, with the defaults filled in (src/options.jl, docs/options.md)
+options = ACORN.read_options(config)
+base_power           = options["base_power"]
+fuel_price_file      = joinpath(ENV["PROJECT_DIR"], options["fuel_price_file"])
+load_shed_penalty    = options["load_shed_penalty"]
+transmission_ratings = options["transmission_ratings"]
+tie_limits_mode      = options["tie_limits"]
+neighbor_tie_caps    = options["neighbor_tie_caps"]
+source_schedules     = options["source_schedules"]
+internal_slack       = options["internal_interface_slack"]
+interface_penalty    = options["interface_penalty"]
+zonal_shedding       = options["zonal_shedding"]
+thermal_formulation  = options["thermal_formulation"]
+output_floor         = options["output_floor"]
+ny_output_floor      = options["ny_output_floor"]
+floor_ramp           = options["floor_ramp"]
+thermal_derating     = options["thermal_derating"]       # nothing for false
+source_reservation   = options["source_reservation"]
+ny_load_multiplier   = options["ny_load_multiplier"]
+solver_name          = options["solver"]
+mip_gap              = options["mip_gap"]
+time_limit           = options["time_limit"]
+solver_threads       = options["threads"]
+start_step           = options["start_step"]
+max_steps            = options["max_steps"]
+price_duals          = options["price_duals"]
+export_price         = options["export_price"]
+neighbors_mode       = options["neighbors"]
+neighbor_ev          = options["neighbor_ev"]
+neighbor_renewables  = options["neighbor_renewables"]
+storage_discharge_cost = options["storage_discharge_cost"]
+storage_reservation  = options["storage_reservation"]
+hydro_energy_periods = options["hydro_energy_periods"]
+external_buses       = options["external_buses"]
+warm_start           = options["warm_start"]
+branch_flow_limits   = options["branch_flow_limits"]
+monitored_branches   = options["monitored_branches"]
+results_detail       = options["results_detail"]
+flexible_demand      = options["flexible_demand"]
+overlap_days         = options["overlap_days"]
+hydrogen_fuel        = options["hydrogen_fuel"]
 neighbor_nodes = neighbors_mode == "nodes"
-neighbor_nodes && haskey(config, "external_buses") && !external_buses &&
-    error("neighbors \"nodes\" places ISO-NE, PJM and IESO on their external buses, so external_buses can't be false")
 # With "sources", every Source sits on a New York bus, so nothing is injected at the ISO-NE, PJM and IESO buses: their
 # branches would only carry loop flow from New York's own dispatch, held to the ratings of the border branches.
 build_external = neighbor_nodes || external_buses
-# Shedding at the external buses costs load_shed_penalty, as New York's does at its Shed_ units.
-neighbor_nodes && !zonal_shedding &&
-    error("neighbors \"nodes\" needs \"zonal_shedding\": true, so that the neighbors' load can go unserved at " *
-          "their own buses, at load_shed_penalty")
-neighbor_ev isa Bool || error("neighbor_ev must be true or false, not $(repr(neighbor_ev))")
-neighbor_ev && !neighbor_nodes &&
-    println("neighbor_ev: no neighbors' load with neighbors \"sources\", so their EV load is not read")
-neighbor_renewables in ("units", "bus") ||
-    error("neighbor_renewables must be \"units\" or \"bus\", not $(repr(neighbor_renewables))")
-haskey(THERMAL_FORMULATIONS, thermal_formulation) ||
-    error("thermal_formulation must be one of $(sort(collect(keys(THERMAL_FORMULATIONS))))")
-output_floor in ACORN.OUTPUT_FLOORS ||
-    error("output_floor must be one of $(join(repr.(ACORN.OUTPUT_FLOORS), ", ")), not $(repr(output_floor)); " *
-          "a fraction of Pmax for New York's nuclear units goes in ny_output_floor")
-ny_output_floor = ACORN.check_ny_output_floor(ny_output_floor)
-thermal_derating = ACORN.check_thermal_derating(thermal_derating)
-thermal_derating !== nothing && thermal_formulation != "full_load_dispatch" &&
-    error("thermal_derating needs thermal_formulation \"full_load_dispatch\": PowerSimulations' other dispatch " *
-          "formulations ignore an availability series")
-ny_load_multiplier isa Real && !(ny_load_multiplier isa Bool) && isfinite(ny_load_multiplier) &&
-    ny_load_multiplier >= 0 ||
-    error("ny_load_multiplier must be a number of at least 0, not $(repr(ny_load_multiplier))")
-ny_load_multiplier = Float64(ny_load_multiplier)
-floor_ramp isa AbstractDict || error("floor_ramp must map unit types to {\"up\": u, \"down\": d}")
-thermal_formulation != "full_load_dispatch" &&
-    any(k -> haskey(config, k), ("output_floor", "ny_output_floor", "floor_ramp")) &&
-    @warn "output_floor, ny_output_floor and floor_ramp apply only to thermal_formulation \"full_load_dispatch\"; " *
-          "this run ignores them"
-if !internal_slack && !zonal_shedding
-    @warn "Hard internal interfaces without zonal_shedding: load behind a binding interface can only go unserved " *
-          "through the reference-bus slack, whose injection would have to cross the same interface, so steps may be " *
-          "infeasible."
-end
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
         "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
         "thermal derating=$(thermal_derating === nothing ? "off" : "quantile $(thermal_derating)"), " *
@@ -250,15 +183,8 @@ interval   = config["interval"]
 
 # The model's hours: the year's, with overlap_days of the neighboring years' series before and after them where the
 # series folder has those years (src/year_overlap.jl)
+# (read_options has checked that overlap_days is a whole number of steps and covers the last step's horizon)
 year_series, overlap_info = plan_overlap(ENV["TIMESERIES_DIR"], sim_year, overlap_days)
-(24 * overlap_days) % interval == 0 ||
-    error("overlap_days ($(overlap_days)) must be a whole number of steps of interval ($(interval) h)")
-# The year's last step starts in its last `interval` hours and needs `horizon` hours of series, some of them after
-# 31 December
-hours_after_needed = (cld(YEAR_HOURS, interval) - 1) * interval + horizon - YEAR_HOURS
-overlap_days == 0 || 24 * overlap_days >= hours_after_needed ||
-    error("overlap_days ($(overlap_days)) must give the year's last step its horizon: at least " *
-          "$(cld(hours_after_needed, 24)) days with horizon $(horizon) h and interval $(interval) h")
 set_model_hours!(year_series)
 n_hours = length(model_hours())
 overlap_days > 0 && println("Overlap: $(year_series.before) hours of $(sim_year - 1) before the year, " *

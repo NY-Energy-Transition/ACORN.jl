@@ -228,9 +228,13 @@ Each optional key has the default given with it. `src/network_options.jl` descri
 
 ### Solver and steps
 
-- `solver` (`"gurobi"`, the default, or `"highs"`), `mip_gap` (default 0.01), `time_limit` (seconds, default 10000)
-  and `threads` (default: the solver's own).
-- `start_step`, `max_steps`: simulate a window of the year, in steps of `interval` hours (`start_step` defaults to 1).
+- `solver`: `"gurobi"` (default) or `"highs"`, in upper or lower case.
+- `mip_gap`: the solver's relative MIP gap (default 0.01).
+- `time_limit`: the solver's time limit for each step, in seconds (default 10000).
+- `threads`: the number of threads the solver uses (default: the solver's own).
+- `start_step`: the first step to simulate, counting steps of `interval` hours from 1 January (default 1).
+- `max_steps`: the most steps to simulate from `start_step` (default: to the end of the year); with `start_step`, it
+  selects a window of the year.
 - `overlap_days`: n, a whole number of days from 0 to 31 (default 0); 24n must be a multiple of `interval` and at least
   `horizon` - `interval` (otherwise the run stops and says how many days it needs). With n above 0, a year run on its
   own, as when the years of a climate experiment run in parallel, starts n days before 1 January, on the last n days of
