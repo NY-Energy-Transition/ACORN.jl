@@ -17,7 +17,7 @@ Parameters:
     Description: subnets with internet access (the default VPC's public subnets will do)
   Image:
     Type: String
-    Default: ghcr.io/ny-energy-transition/sienna_ny-batch:latest
+    Default: ghcr.io/acorn-model/sienna_ny-batch:latest
   MaxvCpus:
     Type: Number
     Default: 256

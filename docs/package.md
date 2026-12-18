@@ -140,7 +140,7 @@ or unit (capacity factors), as in the series files now. ACORN reads such tables 
 - NYLoadModel is a weak dependency (not yet confirmed). It brings Lux, Zygote, Optimisers, Parquet2 and XLSX, which a
   run from existing series should not have to load. Its extension builds the load components from temperature in
   memory. Until the extension works, ACORN reads the load files that
-  [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl) writes.
+  [NYLoadModel.jl](https://github.com/acorn-model/NYLoadModel.jl) writes.
 - RenewableCF is a regular dependency, as the climate side of every run. ACORN calls it to make capacity factors for
   the run's wind and solar units from a gridded climate product (TGW in these experiments), which RenewableCF reads
   itself, with NCDatasets; ACORN has no TGW reader and no NCDatasets extension.

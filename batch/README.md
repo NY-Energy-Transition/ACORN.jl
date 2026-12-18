@@ -98,14 +98,13 @@ HiGHS needs no license, so a HiGHS batch can run as many jobs at once as THROTTL
 ## The image
 
 `.github/workflows/batch-image.yml` builds the image when a `batch-image-*` tag is pushed or when run by hand from the
-Actions tab, and pushes `ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>` and `:latest` (NY-Energy-Transition
-in lower case, because image names can't contain capitals). Make the package public in its GitHub settings so
-clusters and AWS can pull it without credentials. On a cluster, convert it once, to the file that `SIF` names in the
-site file:
+Actions tab, and pushes `ghcr.io/acorn-model/sienna_ny-batch:<commit>` and `:latest`. Make the package public in its
+GitHub settings so clusters and AWS can pull it without credentials. On a cluster, convert it once, to the file that
+`SIF` names in the site file:
 
 ```
 module load singularity/3.7.1        # or the Apptainer module, with apptainer in place of singularity below
-singularity build <SIF> docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>
+singularity build <SIF> docker://ghcr.io/acorn-model/sienna_ny-batch:<commit>
 ```
 
 ## SLURM clusters
