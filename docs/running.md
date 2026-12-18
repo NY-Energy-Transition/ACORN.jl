@@ -24,7 +24,6 @@ time_series/
     <climate_scenario>/      hourly series, one file per series and year
 preprocessing/               weather-dependent transmission ratings
 docs/                        documentation and design notes
-ny-load-model/               the load model (git submodule)
 scripts/                     analysis of results folders, and one-off cluster jobs
 batch/                       batch runs on SLURM clusters and AWS Batch
 tests/                       Python and Julia tests
