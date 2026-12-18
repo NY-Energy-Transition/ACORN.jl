@@ -54,13 +54,14 @@ Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, w
 - ACORN's own outputs as CSV (`unserved_*`, `ties`, `interfaces`, `curtailment_*`, `co2_*`, `zone_flows`, ...),
   gzipped above 5 MB, with `optimizer_stats.csv`, `timing.json` and `status.json`: 16 MB for the same year.
 - `job.json` (the manifest row, site, host, solver, image, where each series file came from, timings, and Julia's peak
-  memory as `julia_peak_memory_gb`; with `overlap_days`, `overlap_years_found` lists the neighboring years that had
-  series files) and `log.txt.gz`.
-- either `DONE` (written last, with the objective, unserved energy and Julia's peak memory) or `FAILED`: Julia's exit
-  code, run status and peak memory, then the last 40 log lines, when the simulation fails; the Python error when
-  staging or packing fails; or `Terminated` when the scheduler stops the job (time limit, `scancel`, Spot reclaim). A
-  job killed outright for exceeding its memory leaves neither, and `collect.py` counts it as not finished; its scratch
-  folder also stays in the node's `/tmp`.
+  memory as `julia_peak_memory_gb`; `scratch`, the job's scratch file system, with its free space at the start as
+  `scratch_free_gb`; `staged_gb`, the size of the inputs staged there; with `overlap_days`, `overlap_years_found`
+  lists the neighboring years that had series files) and `log.txt.gz`.
+- either `DONE` (written last, with the objective, unserved energy, Julia's peak memory and the size of the results
+  file) or `FAILED`: Julia's exit code, run status and peak memory, then the last 40 log lines, when the simulation
+  fails; the Python error when staging or packing fails; or `Terminated` when the scheduler stops the job (time limit,
+  `scancel`, Spot reclaim). A job killed outright for exceeding its memory leaves neither, and `collect.py` counts it
+  as not finished; its scratch folder also stays behind, in the node's `/tmp` or wherever `SCRATCH` points.
 
 ```python
 import xarray as xr
@@ -116,9 +117,11 @@ batch/slurm/submit.sh slurm-singularity batch/examples/test_run.csv --array=1   
 PARTITION=<partition> batch/slurm/submit.sh slurm-apptainer batch/examples/test_run.csv
 ```
 
-A job asks for 6 GB and 8 hours; a full year peaks at about 3.5 GB. `sites/slurm-singularity.env` asks for 2 CPUs, one
-physical core where SLURM counts each core as two CPUs; set `CPUS_PER_TASK=1` where it counts cores. THROTTLE (30 by
-default) caps the jobs that run at once; check the cluster's fair-use rules before raising it.
+A job asks for 8 GB and 8 hours. A full year with the 7-day overlap peaks at 3.9 to 4.5 GB with the neighbors as Sources
+and 4.3 to 5.2 GB with them as nodes; with `SCRATCH` in memory, add the staged inputs and the results file, about
+0.6 GB. `sites/slurm-singularity.env` asks for 2 CPUs, one physical core where SLURM counts each core as two CPUs; set
+`CPUS_PER_TASK=1` where it counts cores. THROTTLE (30 by default) caps the jobs that run at once; check the cluster's
+fair-use rules before raising it.
 
 Jobs work in node-local scratch (`SCRATCH`), using about 0.8 GB each, and copy about 53 MB to `RESULTS_ROOT` at the
 end. On a laptop, without the image, a one-day job took 6.6 minutes, 1.2 of them in the simulation step; the rest

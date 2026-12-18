@@ -175,7 +175,7 @@ def summary(results):
     if (results / "timing.json").exists():
         t = json.loads((results / "timing.json").read_text())
         s.update(objective=t.get("objective_total"), steps=t.get("steps"),
-                 execute_min=round(t.get("execute_seconds", 0) / 60, 1))
+                 execute_min=round(t.get("execute_seconds", 0) / 60, 1), results_file_gb=t.get("results_file_gb"))
     if (results / "unserved_summary.csv").exists():
         with open(results / "unserved_summary.csv") as f:
             rows = list(csv.DictReader(f))
@@ -233,10 +233,14 @@ def main(argv=None):
     started = time.time()
     info = dict(row, index=i, site=os.environ.get("SITE"), image=os.environ.get("IMAGE"),
                 code_version=os.environ.get("CODE_VERSION"), host=platform.node(),
-                started=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                scratch=str(scratch), scratch_free_gb=round(shutil.disk_usage(scratch).free / 2**30, 1))
     try:
         config, sources = stage(row, data_url, work)
         info["series_sources"] = sources
+        # The staged inputs' size: with SCRATCH in memory, it counts toward the job's memory, with the results file
+        # (results_file_gb in timing.json) and Julia's peak.
+        info["staged_gb"] = round(sum(f.stat().st_size for f in work.rglob("*") if f.is_file()) / 2**30, 3)
         if overlap_days(row, config) > 0:
             info["overlap_years_found"] = neighbor_years(sources, int(row["year"]))
         code, status, results, solver, threads, peak_gb = run_julia(row, config, work, code_root)

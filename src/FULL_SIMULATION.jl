@@ -1170,11 +1170,17 @@ if solver_name == "highs"
         end)
 end
 println("Executing simulation...")
-# A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
-# results until they are written and keeps recent variables and duals for reading.
-execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128)
+# results_cache_mib bounds the results PowerSimulations keeps in memory after writing them (default 128 MiB against its
+# own 1024). Each step's results are still written once a variable has 1 MiB unwritten, and its state rows are written
+# directly, whatever the cache's size.
+execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=options["results_cache_mib"])
 println("  Executed in $(round(execute_seconds; digits=1)) s")
 mark_stage!("execute")
+# The staging folder now holds PowerSimulations' results file and serialized problems: with the folder in memory, as on
+# a RAM-backed scratch folder, its size counts toward the run's memory along with peak_memory_gb.
+results_file_gb = round(sum(filesize(joinpath(d, f)) for (d, _, fs) in walkdir(staging_dir) for f in fs; init=0) / 2^30;
+                        digits=3)
+println("  Staging folder (results file and serialized problems): $(results_file_gb) GB")
 
 
 ###############################################################################
@@ -1239,6 +1245,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(all_stats.solve_time),
         "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
+        "results_file_gb" => results_file_gb,          # the staging folder after execute: results file and problems
+        "results_cache_mib" => options["results_cache_mib"],
         "stage_seconds" => Dict(stage_marks[i][1] => round(stage_marks[i][2] - stage_marks[i - 1][2]; digits=2)
                                 for i in 2:length(stage_marks)),
         "stage_peak_memory_gb" => Dict(m[1] => round(m[3] / 2^30; digits=3) for m in stage_marks[2:end]),
