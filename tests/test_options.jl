@@ -1,5 +1,6 @@
-# Tests of the run options (src/options.jl): the defaults, each option's check and the checks of combinations, and
-# unknown and missing keys. From the repository root:
+# Tests of the run options and the input check (src/options.jl, src/inputs.jl): the defaults, each option's check and
+# the checks of combinations, unknown and missing keys, and the files a run reads for combinations of options. From the
+# repository root:
 #
 #     julia --project=. tests/test_options.jl
 using Test
@@ -147,4 +148,112 @@ squeeze(text) = replace(text, r"\s+" => " ")
         # the page and the table have the same description, line breaks and indents aside
         @test occursin(squeeze(opt.doc), squeeze(docs))
     end
+end
+
+# A file at each path, with nothing in it
+touch_all(dir, names) = (mkpath(dir); foreach(n -> touch(joinpath(dir, n)), names))
+core(year) = ["$(n)_$(year).csv" for n in ACORN.CORE_SERIES]
+inputs_for(config, year=1983; run_dir=joinpath(REPO, "runs", "test_run"),
+           series_dir=joinpath(REPO, "time_series", "historical")) =
+    ACORN.required_inputs(ACORN.read_options(config), year; run_dir, series_dir, project_dir=REPO)
+reasons(files) = Dict(basename(f.path) => f.reason for f in files)
+
+@testset "required_inputs: test_run" begin
+    files = inputs_for(TEST_RUN)
+    @test length(files) == length(ACORN.RUN_TABLES) + length(ACORN.CORE_SERIES) + 1 == 27
+    @test isempty(ACORN.missing_inputs(files))
+    @test all(f -> f.required, files)
+    @test reasons(files)["fuelPriceWeekly_2023.csv"] == "fuel_price_file"
+    @test reasons(files)["hvdc_config.csv"] == reasons(files)["load_ev_1983.csv"] == "every run"
+    # a missing core series
+    dir = mktempdir()
+    touch_all(dir, filter(!=("wind_1983.csv"), core(1983)))
+    absent = ACORN.missing_inputs(inputs_for(TEST_RUN; series_dir=dir))
+    @test [basename(f.path) for f in absent] == ["wind_1983.csv"]
+    @test sprint(ACORN.print_missing_inputs, absent) == "  every run:\n    $(joinpath(dir, "wind_1983.csv"))\n"
+end
+
+@testset "required_inputs: options that read files" begin
+    files = inputs_for(config_with("transmission_ratings" => "dynamic", "tie_limits" => "hourly",
+                            "source_schedules" => "fixed", "hydro_energy_periods" => true,
+                            "thermal_formulation" => "full_load_dispatch", "thermal_derating" => 0.9))
+    r = reasons(files)
+    @test r["interface_ratings_1983.csv"] == r["line_ratings_1983.csv"] == "transmission_ratings \"dynamic\""
+    @test r["tie_limits_1983.csv"] == "tie_limits \"hourly\""
+    @test r["tie_schedule_1983.csv"] == "source_schedules \"fixed\""
+    @test r["hydro_periods_1983.csv"] == "hydro_energy_periods true"
+    @test r["temperature_1983.csv"] == "thermal_derating 0.9"
+    # line_ratings is read only if it exists, so it is never missing
+    @test sort([basename(f.path) for f in ACORN.missing_inputs(files)]) ==
+          ["hydro_periods_1983.csv", "interface_ratings_1983.csv", "temperature_1983.csv", "tie_limits_1983.csv",
+           "tie_schedule_1983.csv"]
+    # neighbor_ev with neighbors "sources" reads nothing more (read_options prints a note, tested above)
+    @test length(redirect_stdout(() -> inputs_for(config_with("neighbor_ev" => true)), devnull)) == 27
+end
+
+@testset "required_inputs: neighbors \"nodes\"" begin
+    run_dir = mktempdir()
+    neighbors = joinpath(run_dir, "config", "neighbors")
+    mkpath(neighbors)
+    write(joinpath(neighbors, "renewable_config.csv"), "Name,bus_id,Pmax,region,kind\nw1,124,10,PJM_East,wind\n")
+    write(joinpath(neighbors, "hydro_config.csv"), "Name,bus_id,Pmax,region\n")
+    nodes = config_with("neighbors" => "nodes", "zonal_shedding" => true)
+    files = inputs_for(nodes; run_dir)
+    # reasons() keys files by name, and config/gen has tables with the same names as config/neighbors, so keep only
+    # config/neighbors' tables and the series
+    in_neighbors(fs) = filter(f -> dirname(f.path) == neighbors || !startswith(f.path, run_dir), fs)
+    r = reasons(in_neighbors(files))
+    for f in ("loads.csv", "monthly_factors.csv", "thermal_config.csv", "renewable_config.csv", "hydro_config.csv",
+              "storage_config.csv", "neighbor_load_1983.csv", "neighbor_wind_1983.csv")
+        @test r[f] == "neighbors \"nodes\""
+    end
+    # no solar or hydro units, so no capacity factors for them
+    @test !haskey(r, "neighbor_solar_1983.csv") && !haskey(r, "neighbor_hydro_1983.csv")
+    @test !only(f for f in files if f.path == joinpath(neighbors, "storage_config.csv")).required
+    absent = Set(basename(f.path) for f in in_neighbors(ACORN.missing_inputs(files)))
+    @test absent == Set(["loads.csv", "monthly_factors.csv", "thermal_config.csv", "neighbor_load_1983.csv",
+                         "neighbor_wind_1983.csv"])
+    # a hydro unit, a solar unit and neighbor_ev
+    write(joinpath(neighbors, "renewable_config.csv"),
+          "Name,bus_id,Pmax,region,kind\nw1,124,10,PJM_East,wind\ns1,124,10,PJM_East,solar\n")
+    write(joinpath(neighbors, "hydro_config.csv"), "Name,bus_id,Pmax,region\nh1,124,10,PJM_East\n")
+    r = reasons(inputs_for(merge(nodes, Dict("neighbor_ev" => true)); run_dir))
+    @test r["neighbor_solar_1983.csv"] == r["neighbor_hydro_1983.csv"] == "neighbors \"nodes\""
+    @test r["neighbor_ev_1983.csv"] == "neighbor_ev true"
+end
+
+@testset "required_inputs: overlap_days" begin
+    dir = mktempdir()
+    touch_all(dir, vcat(core(1982), core(1983), ["tie_limits_1983.csv", "line_ratings_1983.csv"]))
+    config = config_with("overlap_days" => 7, "tie_limits" => "hourly", "transmission_ratings" => "dynamic")
+    files = inputs_for(config; series_dir=dir)
+    r = reasons(files)
+    # 1982 has every core series, so each series the run reads is also read for 1982; 1984 has none, so no overlap
+    @test r["wind_1982.csv"] == "every run (overlap_days 7, 1982)"
+    @test r["tie_limits_1982.csv"] == "tie_limits \"hourly\" (overlap_days 7, 1982)"
+    @test !any(f -> occursin("1984", basename(f.path)), files)
+    # line_ratings_1983.csv exists, so the run reads line_ratings for 1982 too
+    @test only(f for f in files if endswith(f.path, "line_ratings_1982.csv")).required
+    @test sort([basename(f.path) for f in ACORN.missing_inputs(files)]) ==
+          ["interface_ratings_1982.csv", "interface_ratings_1983.csv", "line_ratings_1982.csv", "tie_limits_1982.csv"]
+    # without line_ratings_1983.csv, no line_ratings file is read
+    rm(joinpath(dir, "line_ratings_1983.csv"))
+    files = inputs_for(config; series_dir=dir)
+    @test !any(f -> occursin("line_ratings_1982", basename(f.path)), files)
+    @test !only(f for f in files if endswith(f.path, "line_ratings_1983.csv")).required
+    # 1984 with some of its core series: the run stops (plan_overlap), and the check lists all of 1984's series as
+    # required
+    touch(joinpath(dir, "hydro_1984.csv"))
+    @test ACORN.core_series_status(dir, 1984) == (:partial, filter(!=("hydro"), collect(ACORN.CORE_SERIES)))
+    @test ACORN.core_series_status(dir, 1982) == (:present, String[])
+    @test ACORN.core_series_status(dir, 1985)[1] == :absent
+    absent = ACORN.missing_inputs(inputs_for(config; series_dir=dir))
+    absent_1984 = [f for f in absent if occursin("1984", basename(f.path))]
+    @test sort(basename.(getfield.(absent_1984, :path))) ==
+          sort(vcat(filter(!=("hydro_1984.csv"), core(1984)), ["interface_ratings_1984.csv", "tie_limits_1984.csv"]))
+    @test only(f for f in absent_1984 if endswith(f.path, "wind_1984.csv")).reason ==
+          "every run (overlap_days 7: the series folder has some of 1984's core series, so the run needs all of " *
+          "1984's series)"
+    # overlap_days 0 reads the year only
+    @test !any(f -> occursin("1982", basename(f.path)), inputs_for(config_with("overlap_days" => 0); series_dir=dir))
 end

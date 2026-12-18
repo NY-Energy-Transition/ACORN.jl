@@ -1,7 +1,7 @@
 # The run options: the keys of a run's simulation.json. OPTIONS lists each key once, in the order and under the
 # headings of docs/options.md, with its default (REQUIRED for a key every run sets), the check that its value must pass,
 # its description and the input files it makes a run read. read_options checks a simulation.json against the table and
-# fills in the defaults.
+# fills in the defaults; required_inputs (src/inputs.jl) lists the files that a run with those options reads.
 
 """The default of an option that every simulation.json must set."""
 struct Required end
