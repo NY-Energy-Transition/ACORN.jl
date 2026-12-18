@@ -106,7 +106,7 @@ makedocs(;
         edit_link="main",
     ),
     pages=["Home" => "index.md",
-           "Tutorial: the test run" => "tutorial.md",
+           "Tutorial" => "tutorial.md",
            "User guide" => ["Running ACORN" => "running.md",
                             "Inputs" => "inputs.md",
                             "Options" => "options.md",

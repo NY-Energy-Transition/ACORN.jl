@@ -1,10 +1,11 @@
-# Tutorial: the test run
+# Running the example from Julia
 
 This tutorial runs the first three days of the example run, `runs/test_run`, from Julia, and then reads its results.
-It uses the solver HiGHS, which needs no license, and the 1983 series that the repository holds. The documentation
-build does not run this code yet. [Running ACORN](running.md) covers the run scripts, which run whole years.
+It uses the solver HiGHS, which needs no license, and the 1983 series that the repository holds. This page shows the
+code but not its output. [Running ACORN](running.md) covers the run scripts, which run each year of `sim_years` from
+the shell.
 
-Install ACORN as the README describes, then start Julia in the repository's root folder:
+Install ACORN.jl as the README describes, then start Julia in the repository root:
 
 ```
 julia --project=.
@@ -12,9 +13,8 @@ julia --project=.
 
 ## Check the options
 
-A run's options are the keys of its `simulation.json`. Read the example's options and change three: simulate 1983,
-the one year whose series the repository holds, with HiGHS, and stop after three steps (three days, since the example
-starts a step every 24 hours):
+A run's options are the keys of its `simulation.json`. Read the example's options and change three of them: simulate
+1983, solve with HiGHS, and stop after three steps (three days, since the example starts a step every 24 hours):
 
 ```julia
 import ACORN, JSON
@@ -31,27 +31,29 @@ config["max_steps"] = 3
 options = ACORN.read_options(config)
 ```
 
-`read_options` returns every option, with its default where `simulation.json` does not set it, and stops if a key is
-not an option or a value fails its check. [Options](options.md) describes each one.
+`read_options` returns every option, with its default where the configuration does not set it, and stops if a key is
+not an option, a required key is missing, or a value or combination of values fails its check. [Options](options.md)
+describes each one.
 
 ## Check the input files
 
-`required_inputs` lists every file that a run of 1983 with these options reads, and `missing_inputs` the ones that do
-not exist:
+`required_inputs` lists every file that a run of 1983 with these options reads, and `missing_inputs` the files the run
+needs that do not exist:
 
 ```julia
 files = ACORN.required_inputs(options, 1983; run_dir, series_dir, project_dir=repo)
 ACORN.missing_inputs(files)
 ```
 
-The example run reads 27 files, all in the repository, so the second list is empty. Each entry gives the file's path
-and the reason the run reads it: "every run", or the option that calls for it. [Inputs](inputs.md) describes the
-files.
+The example run reads 27 files, all in the repository, so the second list is empty. Each entry gives the file's path,
+the reason the run reads it ("every run", or the option and value that call for it) and whether the run needs it or
+reads it only if it exists. [Inputs](inputs.md) describes the files.
 
 ## Run the three days
 
-`run_script` runs the model script, `src/FULL_SIMULATION.jl`, for one year. It reads the options from a
-`simulation.json` file and the folders from environment variables, as the run scripts set them from `config.env`.
+`run_script` runs the model script, `src/FULL_SIMULATION.jl`, for one year. The script reads the options from a
+`simulation.json` file, and the run's name, climate scenario and folders from environment variables, which the run
+scripts set from `config.env`.
 Write the changed options to a new file, and put the results in a new folder:
 
 ```julia
@@ -70,7 +72,9 @@ ACORN.run_script(path, 1983)
 ```
 
 `run_script` returns the script's exit code, 0 when the run finishes. The first run in a Julia session takes longest,
-since Julia compiles the model's packages as it goes.
+since Julia compiles each function the first time it is called. `run_script` runs the script in `Main`, as
+`julia src/FULL_SIMULATION.jl` would, so the script's own variables, among them `config`, `options` and `results`,
+replace any of yours with those names.
 
 ## Read the results
 
@@ -88,12 +92,13 @@ ds["type"][:]                 # the generation types along the third dimension
 close(ds)
 ```
 
-`generation_mw` has one value per hour, zone and generation type. In Julia its dimensions come in the reverse of the
-order that [Outputs](outputs.md) lists (time, zone, type), so `gen[k, z, t]` is type `k`'s output in zone `z` and hour
-`t`.
+`generation_mw` gives each generation type's output in MW, by zone and hour. NCDatasets returns its dimensions in the
+reverse of the order that [Outputs](outputs.md) lists (time, zone, type), so `gen[k, z, t]` is type `k`'s output in
+zone `z` in hour `t`.
 
-The CSV files hold the same results in other forms. `unserved_summary.csv`, for example, gives each zone's unserved
-energy, the hours with any, the peak and the longest run:
+The CSV files hold results by unit, branch, interface and tie, and summaries by zone. `unserved_summary.csv`, for
+example, gives each zone's unserved energy, the number of hours with any, the largest hourly value and the longest
+stretch of consecutive hours with any:
 
 ```julia
 import CSV, DataFrames
@@ -103,29 +108,32 @@ CSV.read(joinpath(results, "unserved_summary.csv"), DataFrames.DataFrame)
 
 ## Query the results
 
-Two functions of the package work on a results folder. `hydrogen_balance` compares the hydrogen that New York's
-curtailed wind and solar energy could make by electrolysis with the hydrogen its units burned, for each zone and for
-New York as a whole, by month:
+Two of the package's functions read a results folder. `hydrogen_balance` compares the hydrogen that electrolysis of
+New York's curtailed wind and solar energy could make with the hydrogen New York's units burned, for each zone and for
+New York as a whole, by month and for the year:
 
 ```julia
 ACORN.hydrogen_balance(results)
 ```
 
-`regional_co2_results` attributes the emissions of New York's consumption to New York's units and to its imports, and
-`co2_accounting` totals them under several accounting conventions:
+`regional_co2_results` attributes the emissions embodied in New York's consumption to New York's units and to its
+imports, and `co2_accounting` gives New York's emissions under several accounting conventions:
 
 ```julia
 res = ACORN.regional_co2_results(results)
 ACORN.co2_accounting(res)
 ```
 
-With the neighbors as fixed-price sources, as in the example, ACORN counts no emissions for the imports; with the
-neighbors modeled by their own load and generators, it counts theirs.
+The example has no fossil units and curtails no wind or solar in these three days, so both tables are zeros apart
+from the hydrogen New York's units burned in January. With fixed-price trade, as in the example, imports carry no
+emissions, since the model does not represent the neighbors' generators. With modeled neighbors (`"neighbors":
+"nodes"`), imports from ISO-NE, PJM and IESO carry each region's emissions per MWh of its generation in the hour;
+imports from Hydro-Québec still carry none.
 
 ## Next steps
 
 - Run the whole year: leave out `max_steps`.
-- Change an option, such as `"neighbors": "nodes"`, which models ISO-NE, PJM and IESO by their own load and
-  generators ([Neighbors as load and generators](neighbors.md)); that needs their input tables, which the example run
-  does not have.
+- Model the neighbors: `"neighbors": "nodes"` models ISO-NE, PJM and IESO by their own load and generators
+  ([Neighbors as load and generators](neighbors.md)). It needs `"zonal_shedding": true`, the tables in
+  `config/neighbors/` and the neighbors' series, none of which the example run has.
 - Set up a run of your own: copy `runs/test_run`, as the README describes.

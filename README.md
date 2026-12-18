@@ -146,7 +146,8 @@ Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`:
 The [documentation site](https://acorn-model.github.io/ACORN.jl/) holds these pages and the package's
 docstrings.
 
-- [docs/tutorial.md](docs/tutorial.md): the example run from Julia, from checking its inputs to reading its results;
+- [docs/tutorial.md](docs/tutorial.md): three days of the example run from Julia, from checking its options and input
+  files to querying its results;
 - [docs/options.md](docs/options.md): every `simulation.json` key;
 - [docs/inputs.md](docs/inputs.md): run folders, network, fuel prices, time series and data sources;
 - [docs/running.md](docs/running.md): the run scripts, Windows, batch runs, analysis scripts and known issues;
@@ -162,11 +163,11 @@ https://github.com/NY-Energy-Transition/ACORN.jl.
 
 ## API Reference
 
-The documentation site's API page lists the docstrings of the package `ACORN`. The model script's own functions are
-documented in its source files: `src/FULL_SIMULATION.jl` builds and solves a year; the docstrings in
-`src/post_process.jl` describe the output files, and those in `src/network_options.jl` the network options. Each
-script in `preprocessing/`, `scripts/` and `batch/` gives its usage in its docstring or header. `docs/make.jl` builds
-the site.
+The documentation site's API page lists the docstrings of the package `ACORN`. The model script,
+`src/FULL_SIMULATION.jl`, builds and solves a year; its own functions are documented in its source files, where the
+docstrings in `src/post_process.jl` describe the output files and those in `src/network_options.jl` the network
+options. Each script in `preprocessing/`, `scripts/` and `batch/` gives its usage in its docstring or header.
+`docs/make.jl` builds the site; its header gives the commands.
 
 ## License
 
