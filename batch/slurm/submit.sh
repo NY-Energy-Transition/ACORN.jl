@@ -2,9 +2,9 @@
 # Submit a batch manifest as SLURM array jobs on a site described by batch/sites/<site>.env.
 #
 # Usage: batch/slurm/submit.sh <site> <manifest.csv> [--array=RANGES] [other sbatch options]
-#   batch/slurm/submit.sh hopper batch/examples/test_run.csv
-#   batch/slurm/submit.sh hopper manifest.csv --array=3,7-9      # resubmit some jobs (ranges from batch/collect.py)
-#   batch/slurm/submit.sh hopper manifest.csv --dependency=afterany:1234567   # start once job 1234567 has ended
+#   batch/slurm/submit.sh slurm-singularity batch/examples/test_run.csv
+#   batch/slurm/submit.sh slurm-singularity manifest.csv --array=3,7-9  # resubmit jobs (ranges from batch/collect.py)
+#   batch/slurm/submit.sh slurm-singularity manifest.csv --dependency=afterany:1234567  # once job 1234567 has ended
 #
 # Every task runs batch/slurm/job.sbatch on one manifest row; at most THROTTLE run at once. Manifests longer than
 # CHUNK rows (default 1000, under SLURM's default MaxArraySize of 1001) are submitted as several arrays with an

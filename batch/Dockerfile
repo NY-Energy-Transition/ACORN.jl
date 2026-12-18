@@ -1,17 +1,17 @@
 # The sienna_ny batch image: Julia 1.12.6 with this repository's Manifest instantiated and precompiled, and Python
-# for batch/job.py. AWS Batch runs it directly; Hopper and Spiedie run it through Singularity or Apptainer.
+# for batch/job.py. AWS Batch runs it directly; SLURM clusters run it through Singularity or Apptainer.
 #
 # Build from the repository root (the GitHub workflow .github/workflows/batch-image.yml does this and pushes to
 # ghcr.io):
 #   docker build -f batch/Dockerfile --build-arg CODE_VERSION=$(git rev-parse HEAD) -t sienna_ny-batch .
 # On a cluster, convert it once (Singularity/Apptainer, no root needed):
-#   singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<tag>
+#   singularity build <image>.sif docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<tag>
 FROM julia:1.12.6-bookworm
 
 ARG CODE_VERSION=unknown
 # JULIA_CPU_TARGET compiles package images for a generic x86-64 CPU with extra Haswell (AVX2) and Skylake-AVX512 code
-# paths, so that one image should load without recompiling on Hopper's Xeon Gold 5218R and EPYC 9454 nodes, Spiedie
-# and AWS (untested until the image is built).
+# paths, so that one image should load without recompiling on any x86-64 node, on a cluster or on AWS (untested
+# until the image is built).
 ENV CODE_VERSION=$CODE_VERSION \
     JULIA_CPU_TARGET="generic;haswell,clone_all;skylake-avx512,clone_all" \
     JULIA_PROJECT=/opt/sienna_ny \
@@ -39,7 +39,7 @@ RUN julia -e 'using Pkg; Pkg.precompile()' \
     && chmod -R a+rX /opt/julia-depot /opt/sienna_ny /opt/venv
 
 # At run time a writable depot comes first (logs, anything recompiled); the precompiled one stays read-only below it.
-# Gurobi needs a license at run time: on Hopper, the license file that GRB_LICENSE_FILE names, bound into the
+# Gurobi needs a license at run time: on a cluster, the license file that GRB_LICENSE_FILE names, bound into the
 # container by batch/slurm/job.sbatch.
 ENV JULIA_DEPOT_PATH=/tmp/julia-depot:/opt/julia-depot \
     PATH=/opt/venv/bin:$PATH \

@@ -1,7 +1,7 @@
 # Build the batch image (batch/Dockerfile) and push it to ghcr.io/<owner>/sienna_ny-batch, tagged with the commit and
 # "latest". Runs by hand (Actions > batch image > Run workflow) or on a tag named batch-image-*.
-# GHCR packages start private: make sienna_ny-batch public in the package settings so Hopper, Spiedie and AWS Batch
-# can pull it without credentials.
+# GHCR packages start private: make sienna_ny-batch public in the package settings so clusters and AWS Batch can pull
+# it without credentials.
 name: batch image
 
 on:

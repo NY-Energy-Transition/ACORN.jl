@@ -1,8 +1,8 @@
-# Batch runs on Hopper, Spiedie and AWS
+# Batch runs on SLURM clusters and AWS
 
 A batch is a set of ACORN jobs. Each job is one combination of run, variant, climate scenario and weather year,
-and makes one call to `src/FULL_SIMULATION.jl`. The same container image and the same job script run on all three
-platforms; only the launcher differs.
+and makes one call to `src/FULL_SIMULATION.jl`. The same container image and the same job script run on a cluster and on
+AWS; only the launcher differs.
 
 | step | file | what it does |
 |---|---|---|
@@ -12,7 +12,7 @@ platforms; only the launcher differs.
 | pack | `pack_results.py` | copies the results, gzips large CSVs, and can store `results.nc` as float32 |
 | status | `collect.py` | done, failed and missing jobs, the indices to resubmit, a table of summaries |
 | image | `Dockerfile`, `.github/workflows/batch-image.yml` | Julia 1.12.6 with the Manifest precompiled, plus Python |
-| SLURM | `slurm/submit.sh`, `slurm/job.sbatch`, `sites/*.env` | array jobs on Hopper or Spiedie |
+| SLURM | `slurm/submit.sh`, `slurm/job.sbatch`, `sites/*.env` | array jobs on a SLURM cluster |
 | progress | `slurm/status.sh` | the step each task of a SLURM array has reached, and which are stuck in their startup |
 | AWS | `aws/stack.yaml`, `aws/submit.sh` | AWS Batch on Spot instances, S3 for inputs and results |
 
@@ -79,13 +79,12 @@ python batch/collect.py --manifest <manifest.csv> --results <RESULTS_ROOT> --tab
 
 ## Solver
 
-`solver = "site"` uses the site's `SOLVER_DEFAULT`: Gurobi in `sites/hopper.env`, HiGHS in the other sites and in
-the AWS job definition. A spec, run or variant can set `"highs"` or `"gurobi"` instead.
+`solver = "site"` uses the site's `SOLVER_DEFAULT`: Gurobi in `sites/slurm-singularity.env`, HiGHS in the other sites
+and in the AWS job definition. A spec, run or variant can set `"highs"` or `"gurobi"` instead.
 
-- Hopper's `gurobi/13.0.0` module points to CAC's token server, which allows 4,096 Gurobi sessions at once, so the
-  license does not limit a batch there; the throttle and the fair-use rule do. The image's Gurobi is 13.0.2, the same
-  major version.
-- Spiedie: no Gurobi license is assumed.
+- `sites/slurm-singularity.env` loads Gurobi as a module (`gurobi/13.0.0`), whose license has to allow as many
+  sessions at once as the batch runs jobs. The image's Gurobi is 13.0.2, the same major version.
+- `sites/slurm-apptainer.env`: no Gurobi license is assumed.
 - AWS: Gurobi's free academic WLS license allows two sessions at once, which rules it out for large arrays.
 
 HiGHS needs no license, so a HiGHS batch can run as many jobs at once as THROTTLE and the fair-use limit allow.
@@ -95,61 +94,61 @@ HiGHS needs no license, so a HiGHS batch can run as many jobs at once as THROTTL
 
 `.github/workflows/batch-image.yml` builds the image when a `batch-image-*` tag is pushed or when run by hand from the
 Actions tab, and pushes `ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>` and `:latest` (NY-Energy-Transition
-in lower case, because image names can't contain capitals). Images built before 2026-12-13, when the repository moved
-from vsrikrish to NY-Energy-Transition, are under `ghcr.io/vsrikrish/sienna_ny-batch`. Make the package public in its
-GitHub settings so the clusters and AWS can pull it without credentials. On a cluster, convert it once:
+in lower case, because image names can't contain capitals). Make the package public in its GitHub settings so
+clusters and AWS can pull it without credentials. On a cluster, convert it once, to the file that `SIF` names in the
+site file:
 
 ```
-module load singularity/3.7.1        # Hopper. On Spiedie use apptainer in place of singularity; confirm the module with module avail apptainer
-singularity build ~/containers/sienna_ny-batch.sif docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>
+module load singularity/3.7.1        # or the Apptainer module, with apptainer in place of singularity below
+singularity build <SIF> docker://ghcr.io/ny-energy-transition/sienna_ny-batch:<commit>
 ```
 
-## Hopper and Spiedie
+## SLURM clusters
 
-`sites/hopper.env` and `sites/spiedie.env` hold the partition, CPUs and memory per job, the throttle, the image and
-the data, results and log folders (Spiedie's partition is not yet filled in). From the data root:
+A site file in `sites/` holds the modules to load, the container runtime, the partition, CPUs and memory per job, the
+throttle, the image and the data, results and log folders. The environment can override any of its values.
+`sites/slurm-singularity.env` runs the image with Singularity and Gurobi; `sites/slurm-apptainer.env` runs it
+with Apptainer and HiGHS, and has no default partition. From the data root:
 
 ```
-batch/slurm/submit.sh hopper batch/examples/test_run.csv
-batch/slurm/submit.sh hopper batch/examples/test_run.csv --array=1      # one job again
+batch/slurm/submit.sh slurm-singularity batch/examples/test_run.csv
+batch/slurm/submit.sh slurm-singularity batch/examples/test_run.csv --array=1      # one job again
+PARTITION=<partition> batch/slurm/submit.sh slurm-apptainer batch/examples/test_run.csv
 ```
 
-On Hopper a job asks for 2 CPUs (one physical core; SLURM counts each core as two CPUs), 6 GB and 8 hours; a full
-year peaks at about 3.5 GB. A 192 GB Xeon node holds about 30 such jobs, so THROTTLE = 30 is about one node. Tell the
-other groups before using more than 5 nodes (THROTTLE = 150).
+A job asks for 6 GB and 8 hours; a full year peaks at about 3.5 GB. `sites/slurm-singularity.env` asks for 2 CPUs, one
+physical core where SLURM counts each core as two CPUs; set `CPUS_PER_TASK=1` where it counts cores. THROTTLE (30 by
+default) caps the jobs that run at once; check the cluster's fair-use rules before raising it.
 
-Jobs work in the node's `/tmp`, a local disk with about 500 GB free, using about 0.8 GB each, and copy about 53 MB
-back to the NFS home at the end. On a laptop, without the image, a
-one-day job took 6.6 minutes, 1.2 of them in the simulation step; the rest (loading packages, compiling, building the
-model, packing) is overhead that every job repeats.
+Jobs work in node-local scratch (`SCRATCH`), using about 0.8 GB each, and copy about 53 MB to `RESULTS_ROOT` at the
+end. On a laptop, without the image, a one-day job took 6.6 minutes, 1.2 of them in the simulation step; the rest
+(loading packages, compiling, building the model, packing) is overhead that every job repeats.
 
 To run without the image, set `CONTAINER_RUNTIME=none` in the environment or in the site file; jobs then use your own
 Julia 1.12 (from juliaup) and uv on the cluster.
 
 ### Starting a batch
 
-Hopper's home folders hold the TGW data, the Julia packages in `~/.julia` and the runs' inputs, all on one file
-server. On 2026-12-13, 380 jobs (THROTTLE = 380, run without the image) started at once on Hopper's four EPYC nodes
-while 30 TGW extraction tasks were reading from the file server. Ten minutes later none had finished loading its
-modules, most likely because the file server was saturated, and the batch was cancelled. To keep a batch from stalling
-the file server:
+Where the data, the Julia packages and the runs' inputs are on one shared file server, hundreds of jobs that start at
+once can saturate it and stall the jobs while they load their modules. To keep a batch from stalling the file
+server:
 
 1. Don't start a batch while other jobs are reading heavily from the file server. Pass `submit.sh` a dependency
    instead, so that the batch's first array waits until those jobs have ended:
 
    ```
-   batch/slurm/submit.sh hopper manifest.csv --dependency=afterany:<job id>
+   batch/slurm/submit.sh slurm-singularity manifest.csv --dependency=afterany:<job id>
    ```
 
 2. Leave the stagger on. Each of an array's first THROTTLE tasks waits *i* × STAGGER seconds before loading its
-   modules, where *i* is its task number; STAGGER is 2 in `sites/hopper.env` and `sites/spiedie.env`. With
-   THROTTLE = 380 the first wave starts over about 13 minutes, and with THROTTLE = 30 over about a minute. Later tasks
-   start as earlier ones finish. `STAGGER=0` turns the stagger off.
+   modules, where *i* is its task number; STAGGER is 2 by default. With THROTTLE = 380 the first wave starts over
+   about 13 minutes, and with THROTTLE = 30 over about a minute. Later tasks start as earlier ones finish. `STAGGER=0`
+   turns the stagger off.
 
 3. Check the first tasks a few minutes after they start:
 
    ```
-   batch/slurm/status.sh hopper <array job id>
+   batch/slurm/status.sh slurm-singularity <array job id>
    ```
 
    It counts the tasks at each step `job.sbatch` logs (its start line, the stagger wait, `modules loaded in N s`,
