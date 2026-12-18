@@ -72,7 +72,7 @@ series. Each weather year has these files:
   four load components, by zone;
 - for the options that use them, `interface_ratings_<YEAR>.csv` and `line_ratings_<YEAR>.csv`, written by
   `preprocessing/make_ratings.py` (`uv run python -m preprocessing.make_ratings --help`; its docstring has examples),
-  `tie_limits_<YEAR>.csv`, `tie_schedule_<YEAR>.csv` and `hydro_periods_<YEAR>.csv`.
+  `tie_limits_<YEAR>.csv`, `tie_schedule_<YEAR>.csv`, `hydro_periods_<YEAR>.csv` and `temperature_<YEAR>.csv`.
 
 There is no leap day: every file has exactly 8760 rows. The renewable series are capacity factors: to recover a unit's
 available generation, multiply its series by its Pmax in the run's `config/gen` tables. Because the series are
@@ -124,3 +124,7 @@ the repository.
 - The conductor data in `preprocessing/data/conductor_types.csv` are `Data/Cablemodel.csv` from ny-clcpa2050.
 - Hourly tie limits (`tie_limits_<YEAR>.csv`, for `"tie_limits": "hourly"`) and tie schedules
   (`tie_schedule_<YEAR>.csv`, for `"source_schedules": "fixed"`) are made outside this repository.
+- Hourly temperatures (`temperature_<YEAR>.csv`, for `thermal_derating`) have a `datetime` column, then New York's
+  zones A–K and the regions ISONE, IESO, PJM_East and PJM_Rest, in °C. ny-energy-transition's
+  `workflow/load/temperature_series.jl` writes them from the TGW zone temperatures that the load model reads, a
+  region's temperature being the population-weighted mean of its zones'.
