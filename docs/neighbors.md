@@ -236,7 +236,7 @@ By Vivek:
      its share of load and capacity is 0. One interface on the six branches between the two regions' buses limits the
      flow from PJM_East to PJM_Rest to the capacity of GenX's line between them: 9,980 MW existing plus what the GenX
      solution builds (798 MW in the least-cost solution and in every MGA solution of inputs_p3). The lines inside each
-     region stay unrated. ny-load-model's release data-2026-12-14 gives the two regions' load (PJM's total split by
+     region stay unrated. NYLoadModel.jl's release data-2026-12-14 gives the two regions' load (PJM's total split by
      PJM_East's share, with no PJM column).
   2. Load can go unserved at the external buses, at the same penalty as New York's, and that shedding is reported
      separately from New York's.
@@ -269,11 +269,11 @@ By Vivek:
 ## Where the inputs come from
 
 ACORN reads no GenX output. For the paper's runs, ny-energy-transition writes the files above:
-- Load: ny-load-model's neural networks for the neighbors (one each for NENG_Rest, IESO and PJM; Vivek, 2026-12-10),
+- Load: NYLoadModel.jl's neural networks for the neighbors (one each for NENG_Rest, IESO and PJM; decided 2026-12-10),
   run on TGW's population-weighted temperatures, at the level of the last training year (2019). PJM's total is split
   between PJM_East and PJM_Rest by PJM_East's share of PJM's load, fitted on EIA-930's load by PJM transmission zone
-  (Vivek, 2026-12-14; NY-Energy-Transition/ny-load-model#31).
-- EV load (`neighbor_ev: true`): ny-load-model's `neighbor_ev` gives each region's increase in EFS's light-duty-vehicle
+  (decided 2026-12-14; NY-Energy-Transition/NYLoadModel.jl#31).
+- EV load (`neighbor_ev: true`): NYLoadModel.jl's `neighbor_ev` gives each region's increase in EFS's light-duty-vehicle
   load from 2018 to the model year, summed over its states, the same in every weather year; IESO takes New York's
   increase per unit of load (decision of 2026-12-15).
 - Monthly factors: f_m = L̄_run,m / L̄_base,m (Vivek, 2026-12-11), where L̄_run,m is New York's mean load in month *m*
@@ -294,7 +294,7 @@ ACORN reads no GenX output. For the paper's runs, ny-energy-transition writes th
 
 ## Validation (not done)
 
-In the historical climate (TGW's historical run, 2002-2019, the years ny-load-model trains on):
+In the historical climate (TGW's historical run, 2002-2019, the years NYLoadModel.jl trains on):
 - each neighbor's price against NYISO's proxy-bus LBMPs for that neighbor;
 - flows on each interface against NYISO's published interface flows, by hour and as monthly means;
 - flows and prices against GenX's for the same portfolio.

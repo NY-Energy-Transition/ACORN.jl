@@ -138,8 +138,8 @@ ACORN and the packages that make its series use one table format: an hourly time
 or unit (capacity factors), as in the series files now. ACORN reads such tables from files or takes them in memory.
 - NYLoadModel is a weak dependency (not yet confirmed). It brings Lux, Zygote, Optimisers, Parquet2 and XLSX, which a
   run from existing series should not have to load. Its extension builds the load components from temperature in
-  memory. The git submodule `ny-load-model/` and the `ny-load-model` entry in `pyproject.toml` go once the extension
-  works; since 2026-12-13 the load model's main language is Julia, with the Python version kept for parity checks.
+  memory. Until the extension works, ACORN reads the load files that
+  [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl) writes.
 - RenewableCF is a regular dependency, as the climate side of every run. ACORN calls it to make capacity factors for
   the run's wind and solar units from a gridded climate product (TGW in these experiments), which RenewableCF reads
   itself, with NCDatasets; ACORN has no TGW reader and no NCDatasets extension.
@@ -176,7 +176,7 @@ Each step is a draft PR stacked on the one before, and through step 8 each must 
 9. Ratings from weather, in ACORN or in a sibling package (an open decision), checked against the Python code, which
    is then removed.
 10. Thermal derating from a table of derating factors, with a constraint for the dispatch formulations (off by default).
-11. The NYLoadModel extension and the RenewableCF calls; the submodule and the Python load model removed.
+11. The NYLoadModel extension and the RenewableCF calls.
 12. `batch/` calls `run_year`.
 
 Changes in behavior come after, each in its own PR with new reference outputs and a note on what changed: Source

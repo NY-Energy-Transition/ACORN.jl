@@ -85,11 +85,12 @@ from the weather, not the capacity.
 > 2019. With `overlap_days`, the hours taken from the neighboring years are labeled with the hours just before and
 > after 2019 (late December 2018 and early January 2020), and no output holds them.
 
-The load model in `ny-load-model/` also writes the load configs (`config/load/`). Its baseline series are at the load
+The load model, the separate package [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl),
+also writes the load configs (`config/load/`). Its baseline series are at the load
 level of its last training year (2019 with the commands in its README), so `load_scaling` 1.0 for `base` keeps that
 level. It writes the residential and commercial series either with the electrification level built in, with
 `load_scaling` 1.0 for `res` and `com`, or at full adoption (level 1), with the levels in `load_scaling` (see
-`ny-load-model/README.md`).
+NYLoadModel.jl's README).
 
 ## Data sources
 
@@ -106,7 +107,7 @@ the repository.
   scripts in [ny-clcpa2050](https://github.com/AndersonEnergyLab-Cornell/ny-clcpa2050). `THIRD_PARTY_NOTICES.md`
   lists the code and data taken from nygrid2sienna and reproduces nygrid2sienna's and NYgrid's licenses.
 - The renewable and load series in `time_series/historical/` come from britols/sienna_ny; the repository does not
-  document how they were made. The load model in `ny-load-model/` writes baseline, residential and commercial load
+  document how they were made. The load model, NYLoadModel.jl, writes baseline, residential and commercial load
   series from NYISO's historical zonal load, NREL's ResStock and ComStock load profiles, and zonal temperatures that
   [acorn-julia](https://github.com/srikrishnan-lab/acorn-julia) computes from the TGW simulations (below); its README
   gives the commands. It has no EV component, so `load_ev_<YEAR>.csv` must come from another source.
