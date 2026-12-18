@@ -4,19 +4,19 @@
 #   new:  dynamic ratings, hourly tie limits, hard internal interfaces, zonal shedding, interface_penalty 5000 $/MWh.
 #
 # Inputs for the new case, in time_series/historical/:
-#   interface_ratings_1983.csv, line_ratings_1983.csv   from scripts/hopper/ratings_tgw.sbatch
+#   interface_ratings_1983.csv, line_ratings_1983.csv   from scripts/slurm/ratings_tgw.sbatch
 #                         (--array=83 historical <TGW directory>)
 #   tie_limits_1983.csv   hourly import and export caps per Source (MW columns <Source>_import, <Source>_export),
 #                         made outside this repository (the runs that use it set "tie_limits": "hourly")
 #
-# Submit from the repository root on Hopper (logs/ must exist):
+# Submit from the repository root on a SLURM cluster (logs/ must exist):
 #   mkdir -p logs
-#   sbatch --array=0-1 scripts/hopper/timing.sbatch          # 0: base, 1: new
+#   sbatch --array=0-1 scripts/slurm/timing.sbatch          # 0: base, 1: new
 #
 # Each task writes runs/timing_<case>/output/historical/1983/, including timing.json (build and execute wall time,
 # total solve time) and optimizer_stats.csv (per-step solve time and MIP gap).
 # Environment: SOURCE_RUN (run whose config/ and simulation.json to start from; default test_run), GUROBI_MODULE
-# (default gurobi/13.0.0; the job loads it for GRB_LICENSE_FILE, which points to CAC's token server).
+# (default gurobi/13.0.0; the job loads it for GRB_LICENSE_FILE, which points to the Gurobi license file).
 # Needs Julia 1.12 (the Manifest was resolved with 1.12.6) and Gurobi.
 #SBATCH --job-name=sienna-timing
 #SBATCH --partition=normal
@@ -32,15 +32,15 @@ set +u                     # off while module runs, in case its shell code reads
 module load "$GUROBI_MODULE"
 set -u
 : "${GRB_LICENSE_FILE:?module load $GUROBI_MODULE did not set GRB_LICENSE_FILE}"
-# Hopper's gcc 9.3 module puts an old libgfortran on LD_LIBRARY_PATH, which Julia's HDF5 library cannot use
-# ("GFORTRAN_10 not found"). Julia brings its own compiler libraries and Gurobi.jl its own Gurobi library, so
+# A gcc 9.3 module, where one is loaded, puts an old libgfortran on LD_LIBRARY_PATH, which Julia's HDF5 library
+# cannot use ("GFORTRAN_10 not found"). Julia brings its own compiler libraries and Gurobi.jl its own Gurobi library, so
 # Julia needs nothing from it; GRB_LICENSE_FILE is all it takes from the Gurobi module.
 unset LD_LIBRARY_PATH
 
 CASES=(base new)
 CASE="${CASES[${SLURM_ARRAY_TASK_ID:?submit as an array job: --array=0-1}]}"
 SOURCE_RUN="${SOURCE_RUN:-test_run}"
-THREADS=$(( ${SLURM_CPUS_PER_TASK:-2} / 2 ))   # SLURM counts each physical core as two CPUs on Hopper
+THREADS=$(( ${SLURM_CPUS_PER_TASK:-2} / 2 ))   # one per physical core, where SLURM counts each core as two CPUs
 
 export PROJECT_DIR="$PWD"
 export RUN_NAME="timing_${CASE}"

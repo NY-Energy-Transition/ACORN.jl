@@ -1,12 +1,12 @@
 #!/bin/bash
 # Hourly interface and line rating ratios from TGW weather, one ACORN year per array task.
 #
-# Submit from the repository root on Hopper (logs/ must exist). The array index is the ACORN year minus 1900, since
-# SLURM rejects indices at or above its MaxArraySize (1001 by default):
+# Submit from the repository root on a SLURM cluster (logs/ must exist). The array index is the ACORN year minus 1900,
+# since SLURM rejects indices at or above its MaxArraySize (1001 by default):
 #   mkdir -p logs
-#   sbatch --array=83 scripts/hopper/ratings_tgw.sbatch historical <TGW directory>          # 1983, the test year
-#   sbatch --array=82-118%10 scripts/hopper/ratings_tgw.sbatch historical <TGW directory>   # 1982-2018
-#   sbatch --array=82-118%10 scripts/hopper/ratings_tgw.sbatch rcp85cooler <TGW directory>
+#   sbatch --array=83 scripts/slurm/ratings_tgw.sbatch historical <TGW directory>          # 1983, the test year
+#   sbatch --array=82-118%10 scripts/slurm/ratings_tgw.sbatch historical <TGW directory>   # 1982-2018
+#   sbatch --array=82-118%10 scripts/slurm/ratings_tgw.sbatch rcp85cooler <TGW directory>
 #
 # Writes time_series/<climate>/interface_ratings_<year>.csv, line_ratings_<year>.csv, ratings_<year>_branches.csv and
 # ratings_<year>_summary.csv, named by the ACORN year (1982-2018). TGW's rcp85cooler run replays the 1980-2019 weather
