@@ -1,6 +1,12 @@
 """Expand a batch spec (TOML) into a manifest: one row per sienna_ny job (run x variant x climate x year).
 
-Usage: python batch/manifest.py <spec.toml> [--out <manifest.csv>]
+Usage: python batch/manifest.py <spec.toml> [--out <manifest.csv>] [--data-root <dir>] [--no-check]
+
+Before it writes the manifest, manifest.py checks every job with scripts/check_inputs.jl: the job's options, as
+batch/job.py writes its simulation.json, and the input files the job would read under the data root (--data-root,
+default the current folder). If any job fails, it prints each failing job's error or missing files and writes nothing.
+The check runs Julia (JULIA_CMD, default "julia", with this repository as the project) and needs a local data root
+(with an s3:// data root it is skipped, with a note); --no-check skips it.
 
 The manifest is what every platform's launcher reads; a job's row number is its array index (SLURM_ARRAY_TASK_ID or
 AWS_BATCH_JOB_ARRAY_INDEX). Paths in it are relative to the data root (a checkout of this repository on a cluster, or
@@ -25,12 +31,17 @@ Options are merged in the order batch, run, variant, each overriding the one bef
 import argparse
 import csv
 import json
+import os
+import shlex
+import subprocess
 import sys
+import tempfile
 import tomllib
 from itertools import product
 from pathlib import Path
 
 COLUMNS = ["job", "batch", "run", "variant", "climate", "year", "solver", "series", "options", "out"]
+REPO = Path(__file__).resolve().parents[1]
 
 
 def years_of(value):
@@ -80,20 +91,46 @@ def check_paths(rows, data_root):
     return sorted(missing)
 
 
+def write_manifest(path, rows):
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS)
+        w.writeheader()
+        w.writerows(rows)
+
+
+def check_inputs(rows, data_root):
+    """Run scripts/check_inputs.jl on `rows` against the local data root `data_root`; it prints each job that fails.
+    Returns its exit code: 0 if every job passes."""
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "manifest.csv"
+        write_manifest(manifest, rows)
+        cmd = shlex.split(os.environ.get("JULIA_CMD", "julia")) + [str(REPO / "scripts" / "check_inputs.jl"),
+                                                                   str(manifest), str(data_root)]
+        try:
+            return subprocess.run(cmd, env={**os.environ, "JULIA_PROJECT": str(REPO)}, check=False).returncode
+        except FileNotFoundError:
+            sys.exit(f"the input check could not start {cmd[0]!r} (JULIA_CMD); --no-check skips the check")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("spec")
     ap.add_argument("--out", help="manifest CSV (default: next to the spec, <spec>.csv)")
-    ap.add_argument("--data-root", default=".", help="local data root to check paths against (default .)")
+    ap.add_argument("--data-root", default=".",
+                    help="local data root for the input check and the path check (default .)")
+    ap.add_argument("--no-check", action="store_true",
+                    help="write the manifest without checking each job's options and input files")
     a = ap.parse_args(argv)
     spec_path = Path(a.spec)
     rows = expand(tomllib.loads(spec_path.read_text()))
     out = Path(a.out) if a.out else spec_path.with_suffix(".csv")
+    if not a.no_check:
+        if "://" in a.data_root:
+            print(f"input check skipped: it needs a local data root, not {a.data_root}", file=sys.stderr)
+        elif check_inputs(rows, a.data_root) != 0:
+            sys.exit(f"{out} not written: the input check failed (above); --no-check writes it anyway")
     out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS)
-        w.writeheader()
-        w.writerows(rows)
+    write_manifest(out, rows)
     print(f"wrote {out}: {len(rows)} jobs (array indices 0-{len(rows) - 1})")
     missing = check_paths(rows, a.data_root)
     if missing:
