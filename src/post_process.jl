@@ -86,9 +86,6 @@ const CO2_KG_PER_MMBTU = Dict(
 # gas's 53.06.
 const BIOGENIC_CO2_KG_PER_MMBTU = Dict("rng" => 52.07)
 
-# The fuel of the hydrogen units with each value of the option hydrogen_fuel
-const HYDROGEN_FUELS = ("hydrogen", "rng")
-
 """
     unit_co2(fuel, mmbtu) -> (fossil=, biogenic=)
 

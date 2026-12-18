@@ -69,6 +69,10 @@ const THERMAL_FORMULATIONS = Dict(
     # continuous, each MWh at the heat rate at full output; floors for units that must keep running
     "full_load_dispatch" => ACORN.ThermalFullLoadDispatch,
 )
+# read_options (src/options.jl) checks thermal_formulation against ACORN.THERMAL_FORMULATION_NAMES, so the two lists
+# must name the same formulations
+Set(keys(THERMAL_FORMULATIONS)) == Set(ACORN.THERMAL_FORMULATION_NAMES) ||
+    error("THERMAL_FORMULATIONS and ACORN.THERMAL_FORMULATION_NAMES name different formulations")
 
 is_corridor(name) = endswith(name, "_corridor")
 # The interfaces that hold the ties to a neighbor within its hourly caps (neighbors "nodes", tie_limits "hourly",

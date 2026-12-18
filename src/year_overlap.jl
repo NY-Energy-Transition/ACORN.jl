@@ -14,8 +14,7 @@
 # climate experiment, gives no overlap on its side, and timing.json records that. A neighboring year with some of the
 # core series and not others stops the run, and so does a missing file of another series that the run reads.
 
-const MAX_OVERLAP_DAYS = 31
-const YEAR_HOURS = 8760
+const YEAR_HOURS = ACORN.YEAR_HOURS
 # The series every run reads. A neighboring year is present when all of them are in the series folder, absent when none
 # is.
 const CORE_SERIES = ("hydro", "wind", "solar", "load_baseline", "load_resstock", "load_comstock", "load_ev")
@@ -47,8 +46,7 @@ holds for `year - 1` and `year + 1`. Returns a SeriesYears and a Dict for timing
 `previous_year` and `next_year` (the neighboring years used, or nothing), `hours_before` and `hours_after`.
 """
 function plan_overlap(dir, year, days)
-    (days isa Integer && !(days isa Bool) && 0 <= days <= MAX_OVERLAP_DAYS) ||
-        error("overlap_days must be a whole number of days from 0 to $(MAX_OVERLAP_DAYS), not $(repr(days))")
+    ACORN.check_overlap_days(days)
     info = Dict{String, Any}("days" => days)
     hours = Int[]
     for (side, y, key) in (("previous", year - 1, "hours_before"), ("next", year + 1, "hours_after"))
