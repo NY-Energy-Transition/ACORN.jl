@@ -64,8 +64,9 @@ Each job writes to `<RESULTS_ROOT>/<batch>/<run>/<variant>/<climate>/<year>/`, w
   folder at its largest) or `FAILED`: Julia's exit code, run status and peak memory, then the last 40 log lines, when
   the simulation fails; the Python error when staging or packing fails; or `Terminated` when the scheduler stops the
   job (time limit, `scancel`, Spot reclaim). A job killed outright for exceeding its memory leaves neither, and
-  `collect.py` counts it as not finished. Its scratch folder also stays behind, in `SCRATCH` (by default `$TMPDIR` or
-  the node's `/tmp`); with `SCRATCH` in memory, the folder holds that memory until it is deleted.
+  `collect.py` counts it as not finished. Its scratch folder also stays behind, in `SCRATCH` (`/dev/shm` with
+  `sites/slurm-singularity.env`, otherwise `$TMPDIR` or the node's `/tmp`); in memory, the folder holds that memory
+  until it is deleted.
 
 ```python
 import xarray as xr
@@ -122,8 +123,11 @@ PARTITION=<partition> batch/slurm/submit.sh slurm-apptainer batch/examples/test_
 ```
 
 A job asks for 8 GB and 8 hours. With full-load dispatch, price duals and the 7-day overlap, a full year peaked at 3.9
-to 4.5 GB with the neighbors as Sources and 4.3 to 5.2 GB with them as nodes (December 2026). With `SCRATCH` in memory,
-add the job's scratch folder at its largest, `inputs_gb` in `job.json` plus `staging_gb` in `timing.json`.
+to 4.5 GB with the neighbors as Sources and 4.3 to 5.2 GB with them as nodes (December 2026). With `SCRATCH` in
+memory, add the job's scratch folder at its largest, `inputs_gb` in `job.json` plus `staging_gb` in `timing.json`.
+`sites/slurm-singularity.env` puts `SCRATCH` in memory, in `/dev/shm`: in a test of 72 full years on one node with
+Gurobi (December 2026), writing the results there rather than to the node's disk cut a year from 50-68 minutes to
+18-35, with the same objectives, and the jobs peaked at up to 5.8 GB with their scratch folders.
 `sites/slurm-singularity.env` asks for 2 CPUs, one physical core where SLURM counts each core as two CPUs; set
 `CPUS_PER_TASK=1` where it counts cores. THROTTLE (30 by default) caps the jobs that run at once; check the cluster's
 fair-use rules before raising it.
