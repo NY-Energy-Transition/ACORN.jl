@@ -9,6 +9,7 @@ in which the script's parts become the package's functions.
 module ACORN
 
 import CSV
+import Distributions
 using DataFrames: DataFrame, nrow
 import Dates
 import InfrastructureSystems as IS
@@ -17,12 +18,14 @@ import JuMP
 import NCDatasets
 import PowerSimulations as PSI
 import PowerSystems as PSY
+import TimeSeries
 
 export run_script, regional_co2, regional_co2_results, co2_accounting
 
 const SCRIPT = joinpath(@__DIR__, "FULL_SIMULATION.jl")
 
 include(joinpath("model", "full_load_dispatch.jl"))
+include(joinpath("model", "thermal_derating.jl"))
 include("regional_co2.jl")
 include("regional_co2_results.jl")
 

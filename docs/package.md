@@ -80,15 +80,16 @@ The parts of Sienna that ACORN uses now or should adopt:
 
 Sienna does not do the following, so ACORN does:
 - Anything with weather or climate: capacity factors (through RenewableCF, which also reads TGW), load from
-  temperature (through NYLoadModel), ratings from weather and thermal derating factors (where these two are computed
-  is an open decision).
+  temperature (through NYLoadModel), ratings from weather (where they are computed is an open decision) and thermal
+  derating from temperature (`thermal_derating`, src/model/thermal_derating.jl).
 - Load at a bus as a sum of components, each scaled, net of distributed PV and small hydro by each bus's hourly share
   of its zone's load.
 - Thermal derating under dispatch. PowerSimulations limits a thermal unit's output by a `max_active_power` series only
   under fixed output and the unit commitment formulations. Its dispatch formulations (`ThermalStandardDispatch`,
   `ThermalCompactDispatch` and the generic dispatch constructors, which `basic_dispatch` uses) add no such
-  limit, so a derating series would be ignored without an error. ACORN needs its own constraint for them, or derating
-  must require `basic_uc`.
+  limit, so a derating series would be ignored without an error. For `thermal_derating`, which requires it,
+  `full_load_dispatch` adds the limit and a floor that follows it. As in the commitment formulations, the limit
+  applies to a unit's output plus its upward reserves, and the floor to its output minus its downward reserves.
 - New York's rules: the map from zone and fuel to price column, the interconnect prices, CO2 factors, and the output
   files by zone, interface and tie.
 
@@ -122,8 +123,8 @@ The public functions, to be settled PR by PR, would be:
 - `read_config(path)` returns a `RunConfig`, and `read_tables(run_dir)` the run's tables;
 - `build_system(tables, config)` returns the System without series;
 - `attach_capacity_factors!(sys, cf)`, `attach_hydro!(sys, flows)`, `attach_load!(sys, components, configs; scaling)`,
-  `attach_ratings!(sys, interfaces, lines)`, `attach_tie_limits!(sys, caps)` and `attach_thermal_derating!(sys,
-  factors)` each take a table with an hourly time column and one column per zone, unit or site;
+  `attach_ratings!(sys, interfaces, lines)` and `attach_tie_limits!(sys, caps)` each take a table with an hourly time
+  column and one column per zone, unit or site; `attach_derating!(sys, units, available, hours)` is written;
 - `build_template(sys, config)` and `build_simulation(sys, template, config; dir)`;
 - `run_year(config, paths, year)` does all of the above and writes the outputs;
 - `ny_default()` gives the paths of the New York run shipped with the package.
@@ -148,9 +149,11 @@ or unit (capacity factors), as in the series files now. ACORN reads such tables 
 - HiGHS is a regular dependency too, as the default solver and the one the reference outputs use; Gurobi, which needs a
   license, is a weak dependency.
 - The ratings from weather are Python in `preprocessing/` now (`ratings.py`, `make_ratings.py`, `weather/tgw.py`),
-  checked by `tests/test_ratings.py`; thermal derating is only a design (`preprocessing/thermal_derate.py`). Where
-  both will be computed is an open decision: in ACORN itself, or in a sibling climate package for interfaces, apart
-  from RenewableCF and from the workflow that builds runs.
+  checked by `tests/test_ratings.py`; forced outages by temperature are in ACORN (`thermal_derating`), and the loss of
+  capacity in hot air and warm cooling water is only a design (`preprocessing/thermal_derate.py`), which would
+  multiply the same `max_active_power` series. Where the ratings and the hot-weather capacity will be computed is an
+  open decision: in ACORN itself, or in a sibling climate package for interfaces, apart from RenewableCF and from the
+  workflow that builds runs.
 
 ## New York's default setup
 
@@ -175,7 +178,8 @@ Each step is a draft PR stacked on the one before, and through step 8 each must 
 8. New York's defaults in `data/ny/` and the 1983 artifact.
 9. Ratings from weather, in ACORN or in a sibling package (an open decision), checked against the Python code, which
    is then removed.
-10. Thermal derating from a table of derating factors, with a constraint for the dispatch formulations (off by default).
+10. Thermal derating, with a constraint for the dispatch formulations (off by default): forced outages by temperature
+    are written (`thermal_derating`); capacity in hot weather is not.
 11. The NYLoadModel extension and the RenewableCF calls; the submodule and the Python load model removed.
 12. `batch/` calls `run_year`.
 
@@ -232,8 +236,8 @@ release.
 
 - The repository is still a GitHub fork of britols/sienna_ny. Keep it a fork, or detach it once the package diverges?
 - Where all weather years and experiments are deposited: Zenodo, a data repository, or Hopper only.
-- Where the ratings from weather and the thermal derating factors are computed: in ACORN itself, or in a sibling
-  climate package for interfaces.
+- Where the ratings from weather and the hot-weather capacity of thermal units are computed: in ACORN itself, or in a
+  sibling climate package for interfaces.
 - Whether NYLoadModel is a weak dependency of ACORN.
 - When to upgrade Sienna: after the refactor (proposed), or before it.
 - Whether the shipped series can be redistributed.
