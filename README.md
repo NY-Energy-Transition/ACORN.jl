@@ -36,7 +36,7 @@ repository. [docs/inputs.md](docs/inputs.md) describes each input and its source
   Thermodynamic Global Warming (TGW) Simulation Datasets [Data set]. https://doi.org/10.57931/1885756
 - Load and renewable series: the 1983 example series come from britols/sienna_ny. For other years,
   [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl), a separate package, writes the baseline,
-  residential and commercial load; the EV load comes from another source.
+  residential, commercial and EV load.
 
 ## Installation
 
