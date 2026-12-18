@@ -7,17 +7,16 @@ in Julia.
 
 ## Purpose
 
-ACORN simulates the operation of New York's grid one weather year at a time. For a given fleet of generators and
-storage and a given network, it finds the least-cost hourly dispatch for that year's load and wind, solar and hydro
-output, solving a sequence of optimization problems on a rolling horizon with PowerSimulations.jl. The network is
-NYgrid's reduced network of New York, with a DC power flow and limits on the flows between zones. The neighboring
-systems (ISO-NE, PJM, IESO and Hydro-Québec) supply imports at fixed prices and take exports, up to their tie limits;
-as an option, ISO-NE, PJM and IESO are instead modeled by their own load and generators. The results give unserved
-energy, generation by type, storage, flows on interfaces and ties, curtailment, CO2 and, as an option, prices, by zone
-and by unit.
+ACORN simulates the operation of New York's grid one weather year at a time. For a given fleet of generators and storage
+and a given network, it finds the least-cost hourly dispatch for that year's load and wind, solar and hydro output,
+solving a sequence of optimization problems on a rolling horizon with PowerSimulations.jl. It represents New York's
+transmission system by a reduced network, with a DC power flow and limits on the flows between zones. The neighboring
+systems (ISO-NE, PJM, IESO and Hydro-Québec) supply imports at fixed prices and take exports, up to their tie limits; as
+an option, ISO-NE, PJM and IESO are instead modeled by their own load and generators. The results give unserved energy,
+generation by type, storage, flows on interfaces and ties, curtailment, CO2 and, as an option, prices, by zone and by
+unit.
 
-ACORN builds on [nygrid2sienna](https://github.com/NatLabRockies/nygrid2sienna) and began as a fork of
-[britols/sienna_ny](https://github.com/britols/sienna_ny).
+ACORN builds on [nygrid2sienna](https://github.com/NatLabRockies/nygrid2sienna).
 
 ## Journal reference
 
