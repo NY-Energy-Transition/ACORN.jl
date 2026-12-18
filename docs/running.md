@@ -55,6 +55,23 @@ Run the simulation from the repository root:
 `run_simulation.sh` calls `src/FULL_SIMULATION.jl` once for each year in `sim_years`. The script reads
 `runs/<RUN_NAME>/simulation.json`; to use another file, pass its path: `./run_simulation.sh <simulation.json>`.
 
+Before it builds anything, each run checks its options (`docs/options.md`) and every input file it will read. Those
+are the tables in `runs/<RUN_NAME>/config/`, the fuel price file, the series that every run reads and those that its
+options call for, and, when `overlap_days` is above 0, the same series for the neighboring years that the series folder
+holds. If any file is missing, the run stops and lists the missing files under the option that makes the run read
+them, or under "every run". To check a year without running it, set the environment variables of `config.env` and add
+`--check` after the year:
+
+```
+export PROJECT_DIR=$PWD; source config.env
+julia --project=. src/FULL_SIMULATION.jl $RUN_DIR/simulation.json 1983 --check
+```
+
+If an option fails its check, it stops with that error. Otherwise it prints how many files the run reads and lists
+any that are missing, and exits with 1 if a file is missing and 0 if none is. Loading the packages takes most of its
+time. `python batch/manifest.py` runs the same check on every job of a batch before it writes the manifest
+(`batch/README.md`).
+
 The repository is also the Julia package `ACORN`, which for now runs the same script: with the environment variables
 of `config.env` set, `julia --project=. scripts/run_year.jl <simulation.json> <year>` runs one year, as
 `ACORN.run_script(<simulation.json>, <year>)` does from Julia. `docs/package.md` describes the plan for the package.

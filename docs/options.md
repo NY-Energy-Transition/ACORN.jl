@@ -3,6 +3,13 @@
 A run's `simulation.json` sets the years to simulate and the model's options. `src/FULL_SIMULATION.jl` reads it;
 `runs/test_run/simulation.json` is an example with the required keys.
 
+`src/options.jl` lists every key with its default, the check its value must pass and the input files it makes a run
+read. A key that is not an option stops the run, and the error suggests an option with a similar name, such as
+`transmission_ratings` for a misspelled `transmision_ratings`. Keys that start with `_`, such as `_comment`, are
+skipped. Before it builds anything, a run checks every value and every input file it will read. If a file is missing,
+it stops and lists the missing files under the option and value that make the run read them, or under "every run";
+`--check` runs only these checks (`docs/running.md`).
+
 ## Required keys
 
 - `sim_years`: the years to simulate, as one year (`1983`), a list (`[1994, 2012, 2013]`) or a range
