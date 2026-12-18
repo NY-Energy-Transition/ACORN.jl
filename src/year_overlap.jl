@@ -10,14 +10,12 @@
 # the first step of the year (or of the window that start_step selects), and the year's last step, which starts on
 # 31 December, looks ahead into the next year. Every output keeps the year's hours (the window's) only.
 #
-# A neighboring year whose core series (CORE_SERIES) are all missing from the folder, as for the first or last year of a
-# climate experiment, gives no overlap on its side, and timing.json records that. A neighboring year with some of the
-# core series and not others stops the run, and so does a missing file of another series that the run reads.
+# A neighboring year whose core series (ACORN.CORE_SERIES) are all missing from the folder, as for the first or last
+# year of a climate experiment, gives no overlap on its side, and timing.json records that. A neighboring year with some
+# of the core series and not others stops the run, and so does a missing file of another series that the run reads.
+# The input check (src/inputs.jl) applies the same rule, with ACORN.core_series_status.
 
 const YEAR_HOURS = ACORN.YEAR_HOURS
-# The series every run reads. A neighboring year is present when all of them are in the series folder, absent when none
-# is.
-const CORE_SERIES = ("hydro", "wind", "solar", "load_baseline", "load_resstock", "load_comstock", "load_ev")
 # The large hydro periods of the previous year are numbered p - HYDRO_PERIOD_OFFSET and those of the next year
 # p + HYDRO_PERIOD_OFFSET, so that they don't merge with the year's own periods, which keep their numbers (1 to 999).
 const HYDRO_PERIOD_OFFSET = 1000
@@ -52,10 +50,10 @@ function plan_overlap(dir, year, days)
     for (side, y, key) in (("previous", year - 1, "hours_before"), ("next", year + 1, "hours_after"))
         h = 0
         if days > 0
-            missing_files = [n for n in CORE_SERIES if !isfile(joinpath(dir, "$(n)_$(y).csv"))]
-            if isempty(missing_files)
+            status, missing_files = ACORN.core_series_status(dir, y)
+            if status == :present
                 h = 24 * days
-            elseif length(missing_files) < length(CORE_SERIES)
+            elseif status == :partial
                 error("overlap_days: $(dir) has some of the series of $(y) but not " *
                       join(["$(n)_$(y).csv" for n in missing_files], ", "))
             else

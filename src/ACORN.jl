@@ -1,8 +1,8 @@
 """
 ACORN: an hourly production-cost model of New York's grid, built on Sienna (PowerSystems and PowerSimulations).
 
-For now the package runs the model script `src/FULL_SIMULATION.jl` (`run_script`), checks a run's options
-(`read_options`), holds the thermal formulation `ThermalFullLoadDispatch`
+For now the package runs the model script `src/FULL_SIMULATION.jl` (`run_script`), checks a run's options and lists
+the input files it reads (`read_options`, `required_inputs`), holds the thermal formulation `ThermalFullLoadDispatch`
 and attributes the emissions of New York's consumption in a run's results under several accounting conventions
 (`regional_co2`, `regional_co2_results`, `co2_accounting`). docs/package.md sets the order in which the script's parts
 become the package's functions.
@@ -28,6 +28,7 @@ const SCRIPT = joinpath(@__DIR__, "FULL_SIMULATION.jl")
 include(joinpath("model", "full_load_dispatch.jl"))
 include(joinpath("model", "thermal_derating.jl"))
 include("options.jl")
+include("inputs.jl")
 include("regional_co2.jl")
 include("regional_co2_results.jl")
 

@@ -3,7 +3,8 @@ const SCRIPT_START = time()   # timing.json's first stage, packages, starts here
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
 using JuMP, StorageSystemsSimulations, HydroPowerSimulations   # the solver package is loaded below, from "solver"
-# the options (src/options.jl), thermal_formulation "full_load_dispatch" and thermal_derating (src/model/)
+# the options and the input check (src/options.jl, src/inputs.jl), thermal_formulation "full_load_dispatch" and
+# thermal_derating (src/model/)
 import ACORN
 
 const PSY = PowerSystems
@@ -92,13 +93,18 @@ end
 ###############################################################################
 # Load configuration
 ###############################################################################
-config_path = length(ARGS) >= 1 ? ARGS[1] : joinpath(ENV["RUN_DIR"], "simulation.json")
+# With --check after the year, the run checks its options (an option that fails stops it with an error, as in a full
+# run), prints how many input files it would read and which of them are missing, and exits before building anything:
+# 0 if none is missing, 1 otherwise.
+check_only = "--check" in ARGS
+args = filter(!=("--check"), ARGS)
+config_path = length(args) >= 1 ? args[1] : joinpath(ENV["RUN_DIR"], "simulation.json")
 config = JSON.parsefile(config_path)
 
 climate_scenario   = ENV["CLIMATE_SCENARIO"]
 # sim_year passed as second argument from run_simulation.sh
-length(ARGS) >= 2 || error("Usage: julia FULL_SIMULATION.jl <config_path> <sim_year>")
-sim_year = parse(Int, ARGS[2])
+length(args) >= 2 || error("Usage: julia FULL_SIMULATION.jl <config_path> <sim_year> [--check]")
+sim_year = parse(Int, args[2])
 println("Processing year: $(sim_year)")
 
 # Every option, checked, with the defaults filled in (src/options.jl, docs/options.md)
@@ -153,6 +159,22 @@ println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), inte
 println("Flexible demand: " * join([s.fraction > 0 ?
     "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
     for (c, s) in sort(collect(flexible_demand))], "; "))
+
+# Every file the run reads (src/inputs.jl). The run stops here, before anything is built, if any of them is missing.
+let inputs = ACORN.required_inputs(options, sim_year; run_dir=ENV["RUN_DIR"], series_dir=ENV["TIMESERIES_DIR"],
+                                   project_dir=ENV["PROJECT_DIR"]),
+    absent = ACORN.missing_inputs(inputs)
+    if check_only
+        println("Input check for $(sim_year): $(length(inputs)) files, " *
+                (isempty(absent) ? "none missing" : "$(length(absent)) missing:"))
+        ACORN.print_missing_inputs(stdout, absent)
+        exit(isempty(absent) ? 0 : 1)
+    end
+    isempty(absent) ||
+        error("$(length(absent)) of the run's $(length(inputs)) input files $(length(absent) == 1 ? "is" : "are") " *
+              "missing:\n" *
+              sprint(ACORN.print_missing_inputs, absent))
+end
 
 if solver_name == "gurobi"
     using Gurobi
