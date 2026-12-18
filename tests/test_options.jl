@@ -1,6 +1,6 @@
 # Tests of the run options and the input check (src/options.jl, src/inputs.jl): the defaults, each option's check and
-# the checks of combinations, unknown and missing keys, and the files a run reads for combinations of options. From the
-# repository root:
+# the checks of combinations, unknown and missing keys, the files a run reads for combinations of options, and the
+# batch check (scripts/check_inputs.jl). From the repository root:
 #
 #     julia --project=. tests/test_options.jl
 using Test
@@ -256,4 +256,45 @@ end
           "1984's series)"
     # overlap_days 0 reads the year only
     @test !any(f -> occursin("1982", basename(f.path)), inputs_for(config_with("overlap_days" => 0); series_dir=dir))
+end
+
+module CheckInputs
+include(joinpath(@__DIR__, "..", "scripts", "check_inputs.jl"))
+end
+
+@testset "scripts/check_inputs.jl" begin
+    dir = mktempdir()
+    manifest = joinpath(dir, "manifest.csv")
+    header = "job,batch,run,variant,climate,year,solver,series,options,out"
+    quoted(x) = "\"" * replace(JSON.json(x), "\"" => "\"\"") * "\""
+    row(job, series, options) =
+        "$(job),b,test_run,v$(job),historical,1983,site,$(quoted(series)),$(quoted(options)),b/$(job)"
+    write(manifest, join([header,
+        row(0, ["time_series/historical"], Dict()),
+        row(1, ["time_series/historical"], Dict("transmission_ratings" => "dynamic", "tie_limits" => "hourly")),
+        row(2, ["time_series/historical", "time_series/ratings"], Dict()),
+        row(3, ["time_series/historical"], Dict("tie_limit" => "hourly")),
+        row(4, ["time_series/historical"], Dict("overlap_days" => 1))], "\n") * "\n")
+    out = IOBuffer()
+    @test CheckInputs.check_manifest(manifest, REPO; io=out) == 3
+    text = String(take!(out))
+    @test !occursin("job 0 ", text) && !occursin("job 4 ", text)
+    @test occursin("job 1 (test_run, v1, historical, 1983):\n  2 of 30 input files missing (series folders: " *
+                   "time_series/historical)\n  transmission_ratings \"dynamic\":\n    interface_ratings_1983.csv\n" *
+                   "  tie_limits \"hourly\":\n    tie_limits_1983.csv\n", text)
+    @test occursin("job 2 (test_run, v2, historical, 1983):\n  series folder time_series/ratings is not under", text)
+    @test occursin("job 3 (test_run, v3, historical, 1983):\n  simulation.json: unknown key \"tie_limit\" " *
+                   "(did you mean \"tie_limits\"?)", text)
+    @test endswith(text, "Input check of 5 jobs: 3 fail\n")
+    # a later series folder replaces an earlier one's file, and a missing fuel price file is reported relative to the
+    # data root
+    root = mktempdir()
+    mkpath(joinpath(root, "runs"))
+    cp(joinpath(REPO, "runs", "test_run"), joinpath(root, "runs", "test_run"))
+    touch_all(joinpath(root, "a"), core(1983))
+    touch_all(joinpath(root, "b"), ["tie_limits_1983.csv"])
+    write(manifest, join([header, row(0, ["a", "b"], Dict("tie_limits" => "hourly"))], "\n") * "\n")
+    out = IOBuffer()
+    @test CheckInputs.check_manifest(manifest, root; io=out) == 1
+    @test occursin("  fuel_price_file:\n    time_series/fuelPriceWeekly_2023.csv\n", String(take!(out)))
 end

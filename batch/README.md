@@ -7,7 +7,7 @@ platforms; only the launcher differs.
 | step | file | what it does |
 |---|---|---|
 | spec | `examples/*.toml` | runs, variants (option or series changes, solver), climates, years |
-| manifest | `manifest.py` | expands a spec into one CSV row per job; the row number is the array index |
+| manifest | `manifest.py` | expands a spec into one CSV row per job, after checking each job's options and input files; the row number is the array index |
 | job | `job.py` | stages one job's inputs to node-local scratch, runs the year, packs and stores the results |
 | pack | `pack_results.py` | copies the results, gzips large CSVs, and can store `results.nc` as float32 |
 | status | `collect.py` | done, failed and missing jobs, the indices to resubmit, a table of summaries |
@@ -31,6 +31,13 @@ and `*_<year + 1>.csv` files of the same folders, which the simulation reads for
 another repository that holds its own `runs/` and series folders (set `DATA_ROOT` to that repository and, on a site that
 runs jobs without the container, `CODE_ROOT` to a checkout of this one). Series folders that are not in git have to be
 made on the cluster or copied there.
+
+Before it writes the manifest, `manifest.py` checks every job with `scripts/check_inputs.jl`, in one Julia process.
+For each job it checks the options, merged as `job.py` merges them, and looks for every input file the job would read
+among the files that `job.py` would stage from the data root (`--data-root`, default the current folder). If any job
+fails, `manifest.py` prints each failing job's error or missing files and writes no manifest. The check needs Julia
+(`JULIA_CMD`, default `julia`) and a local data root; with an `s3://` data root, `manifest.py` skips it and says so.
+`--no-check` skips it in any case, for example on a login node without Julia.
 
 ## Results
 

@@ -1,6 +1,8 @@
-"""Tests for the batch tools: spec expansion (batch/manifest.py) and resubmission ranges (batch/collect.py)."""
+"""Tests for the batch tools: spec expansion and the input check (batch/manifest.py), resubmission ranges
+(batch/collect.py), and staging and peak memory (batch/job.py)."""
 import importlib.util
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -61,6 +63,44 @@ def test_bad_specs_are_refused():
         manifest.expand(spec(variants=[dict(name="a"), dict(name="a")]))
     with pytest.raises(ValueError, match="no \\[\\[runs\\]\\]"):
         manifest.expand(spec(runs=[]))
+
+
+def test_manifest_is_written_only_if_its_jobs_pass_the_input_check(tmp_path, monkeypatch):
+    """manifest.py runs scripts/check_inputs.jl on the jobs before it writes the manifest and writes nothing if a job
+    fails; --no-check skips the check. A Python script stands in for Julia here (tests/test_options.jl tests the check
+    itself)."""
+    fake = tmp_path / "julia.py"
+    fake.write_text("import json, os, sys\n"
+                    "script, manifest, root = sys.argv[1:]\n"
+                    "rows = open(manifest).read().splitlines()[1:]\n"
+                    "log = dict(script=script, rows=len(rows), root=root, project=os.environ['JULIA_PROJECT'])\n"
+                    "open(os.environ['FAKE_LOG'], 'w').write(json.dumps(log))\n"
+                    "sys.exit(int(os.environ['FAKE_EXIT']))\n")
+    monkeypatch.setenv("JULIA_CMD", f"{shlex.quote(sys.executable)} {shlex.quote(str(fake))}")
+    log = tmp_path / "log.json"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    spec_path = tmp_path / "b.toml"
+    spec_path.write_text('name = "b"\nyears = "1983-1984"\n[[runs]]\nname = "r"\n')
+    out = tmp_path / "m.csv"
+    args = [str(spec_path), "--out", str(out), "--data-root", str(tmp_path)]
+
+    monkeypatch.setenv("FAKE_EXIT", "1")
+    with pytest.raises(SystemExit, match="not written"):
+        manifest.main(args)
+    assert not out.exists()
+    called = json.loads(log.read_text())
+    assert called["script"] == str(BATCH.parent / "scripts" / "check_inputs.jl")
+    assert called["rows"] == 2 and called["root"] == str(tmp_path) and called["project"] == str(BATCH.parent)
+
+    monkeypatch.setenv("FAKE_EXIT", "0")
+    manifest.main(args)
+    assert len(out.read_text().splitlines()) == 3
+
+    out.unlink()
+    log.unlink()
+    monkeypatch.setenv("FAKE_EXIT", "1")
+    manifest.main(args + ["--no-check"])
+    assert out.exists() and not log.exists()
 
 
 def test_resubmit_ranges():
