@@ -2,7 +2,7 @@
 # Which step the tasks of one or more batch arrays have reached, from squeue and the logs submit.sh writes.
 #
 # Usage: batch/slurm/status.sh <site> <array job id> [<array job id> ...]
-#   batch/slurm/status.sh hopper 1518904
+#   batch/slurm/status.sh slurm-singularity 1518904
 #
 # For each array it prints how many of its tasks are in the queue in each state, and how many of its logs end at each
 # of the steps job.sbatch lists, or show a time or memory limit, a cancellation or no start line. It then lists the

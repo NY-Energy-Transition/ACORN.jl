@@ -17,8 +17,8 @@ Spec keys (batch/examples/test_run.toml shows most of them):
   years      a list, or "first-last"
   climates   list of climate scenarios (default ["historical"]); {climate}, {run} and {year} in a series path are
              filled in for each job
-  solver     "site" (the default: the site's SOLVER_DEFAULT, Gurobi in batch/sites/hopper.env and HiGHS in the other
-             sites and on AWS), "gurobi" or "highs"
+  solver     "site" (the default: the site's SOLVER_DEFAULT, Gurobi in batch/sites/slurm-singularity.env and HiGHS in
+             the other sites and on AWS), "gurobi" or "highs"
   series     time-series folders for every run, in order; a job copies each folder's *_<year>.csv files, later
              folders replacing earlier files of the same name (default ["time_series/{climate}"])
   options    simulation.json keys set for every job

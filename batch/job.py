@@ -8,7 +8,7 @@ Usage: python batch/job.py --manifest <manifest.csv> [--index N] [--offset K] [-
 
 The job is row N + K of the manifest (batch/manifest.py writes it). N defaults to SLURM_ARRAY_TASK_ID or
 AWS_BATCH_JOB_ARRAY_INDEX, or 0 for a one-row manifest; the offset lets one manifest be split over several arrays.
-The same script runs on Hopper, Spiedie, AWS Batch and a laptop. Environment variables describe the platform
+The same script runs on a SLURM cluster, AWS Batch and a laptop. Environment variables describe the platform
 (batch/sites/*.env sets them on SLURM and a laptop; batch/aws/stack.yaml and batch/aws/submit.sh on AWS):
 
   DATA_ROOT       where runs/ and time_series/ are: a local path or s3://bucket/prefix (default: the repository)

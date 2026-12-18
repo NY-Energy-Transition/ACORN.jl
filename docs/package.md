@@ -1,13 +1,13 @@
 # ACORN.jl as a package that extends Sienna (design)
 
-Status: proposed, not implemented. Vivek decided on 2026-12-13 that ACORN.jl becomes a Julia package that extends
-Sienna, using Sienna "for as much as possible": functions that bring climate and weather data into a Sienna system and
-"set up an OPF model specifically in Sienna", with a default setup for New York. New York is the only region
+Status: proposed, not implemented. ACORN.jl is to become a Julia package that extends Sienna, using Sienna for as
+much as possible: functions that bring climate and weather data into a Sienna system and set up an OPF model in Sienna,
+with a default setup for New York. New York is the only region
 for now; making the package independent of region comes later. This document maps the current code onto that package,
 records what the pinned Sienna versions already provide, and sets the order of work. Line numbers refer to
 `derating-genx-ties` at commit 0d555a9.
 
-Since 2026-12-16, ACORN is the power-system model: it takes the plant mix, operating data and climate inputs, with
+ACORN is the power-system model: it takes the plant mix, operating data and climate inputs, with
 RenewableCF as its climate side and GenXTools, outside it, writing its tables from GenX's cases (see the dependencies
 below).
 
@@ -194,7 +194,7 @@ and a list of units to retire in a run variant, for experiments that retire some
 ## Reference outputs
 
 The first PR runs `FULL_SIMULATION.jl` unchanged at the reference commit, with HiGHS on one thread, and stores hashes
-of its outputs with the Manifest's hash. The reference commit is `main` at eb744d1 with PR #51 (commit 8221760), which
+of its outputs with the Manifest's hash. The reference commit is `main` at eb744d1 with commit 8221760, which
 seeds the UUIDs that InfrastructureSystems draws and hashes each service by its UUID, so that every run builds the
 same model with its variables and constraints in the same order. The references cover five runs:
 - `test_run` with the default options;
@@ -211,7 +211,7 @@ exact: every output file must be identical to the reference, byte for byte, exce
 largest relative difference in the steps' objectives and the five largest changes in `unit_summary.csv`.
 `tests/reference/reference.py` runs the cases, checks them and saves new references.
 
-A full 1983 run on Hopper is a second reference (annual totals), rerun before each change in behavior and each
+A full 1983 run on a cluster is a second reference (annual totals), rerun before each change in behavior and each
 release.
 
 ## Risks
@@ -235,7 +235,7 @@ release.
 ## Open decisions
 
 - The repository is still a GitHub fork of britols/sienna_ny. Keep it a fork, or detach it once the package diverges?
-- Where all weather years and experiments are deposited: Zenodo, a data repository, or Hopper only.
+- Where all weather years and experiments are deposited: Zenodo, a data repository, or a cluster only.
 - Where the ratings from weather and the hot-weather capacity of thermal units are computed: in ACORN itself, or in a
   sibling climate package for interfaces.
 - Whether NYLoadModel is a weak dependency of ACORN.
