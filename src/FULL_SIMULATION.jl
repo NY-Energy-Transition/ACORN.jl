@@ -1170,9 +1170,10 @@ if solver_name == "highs"
         end)
 end
 println("Executing simulation...")
-# A 128 MiB store cache instead of PowerSimulations' 1024 MiB, to lower peak memory (not measured). The cache buffers
-# results until they are written and keeps recent variables and duals for reading.
-execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=128)
+# results_cache_mib bounds the results PowerSimulations keeps in memory after writing them, for reading back (default
+# 128 MiB; PowerSimulations' own default is 1024). Whatever the cache's size, each table of results (a variable, dual,
+# parameter or expression) is written once it has 1 MiB unwritten, and the simulation state's rows at every step.
+execute_seconds = @elapsed execute!(sim; enable_progress_bar=false, cache_size_mib=options["results_cache_mib"])
 println("  Executed in $(round(execute_seconds; digits=1)) s")
 mark_stage!("execute")
 
@@ -1228,6 +1229,11 @@ export_zonal_results(results_uc, sys, results_path; catalog=unit_types, ny_zones
     hydro_available=hydro_available, storage_discharge_cost=storage_discharge_cost, ptdf=price_duals ? ptdf : nothing,
     attrib=file_attrib)
 println("Results written to the staging folder $(results_path)")
+# The staging folder is now at its largest: PowerSimulations' results file, its serialized problems and the results
+# above. When the folder is in memory (a batch job with SCRATCH in memory), its size counts toward the run's memory.
+staging_gb = round(sum(filesize(joinpath(d, f)) for (d, _, fs) in walkdir(staging_dir) for f in fs; init=0) / 2^30;
+                   digits=3)
+println("  Staging folder: $(staging_gb) GB")
 
 mark_stage!("post_process")
 open(joinpath(results_path, "timing.json"), "w") do io
@@ -1239,6 +1245,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "build_seconds" => build_seconds, "execute_seconds" => execute_seconds,
         "solve_seconds_total" => sum(all_stats.solve_time),
         "peak_memory_gb" => round(Int(Sys.maxrss()) / 2^30; digits=3),      # the process's peak resident memory
+        "staging_gb" => staging_gb,                    # the staging folder at its largest, just before this file
+        "results_cache_mib" => options["results_cache_mib"],
         "stage_seconds" => Dict(stage_marks[i][1] => round(stage_marks[i][2] - stage_marks[i - 1][2]; digits=2)
                                 for i in 2:length(stage_marks)),
         "stage_peak_memory_gb" => Dict(m[1] => round(m[3] / 2^30; digits=3) for m in stage_marks[2:end]),
@@ -1293,7 +1301,7 @@ end
 
 
 # --- Keep PowerSimulations' log with the results, replace the year's folder, and drop the staging folder (with
-# PowerSimulations' data store and serialized problems) ---
+# PowerSimulations' results file and serialized problems) ---
 psi_log = joinpath(results.path, "logs", "simulation.log")
 isfile(psi_log) && cp(psi_log, joinpath(results_path, "simulation.log"); force=true)
 isdir(year_output_dir) && rm(year_output_dir; recursive=true)

@@ -382,6 +382,15 @@ const OPTIONS = [
         check=(v, s) -> Float64(v)),
     option("threads", nothing, "Solver and steps", raw"""
         the number of threads the solver uses (default: the solver's own)."""),
+    option("results_cache_mib", 128, "Solver and steps", raw"""
+        the size, in MiB, of PowerSimulations' results cache, the memory that keeps results already written to the
+        run's results file so they can be read back (default 128; PowerSimulations' own default is 1024). It sets how
+        many written results stay in memory, not how often results are written.""";
+        check=(v, s) -> begin
+            v isa Integer && v >= 1 ||
+                error("results_cache_mib must be a whole number of MiB, at least 1, not $(repr(v))")
+            Int(v)
+        end),
     option("start_step", 1, "Solver and steps", raw"""
         the first step to simulate, counting steps of `interval` hours from 1 January (default 1).""";
         check=(v, s) -> Int(v)),

@@ -32,7 +32,7 @@ Steps:
   4. Pack the results (batch/pack_results.py).
   5. Copy them to RESULTS_ROOT/<out>/ with job.json and log.txt.gz.
   6. Write DONE last, with the objective, unserved energy (with neighbors "nodes", the neighbors' apart from New
-     York's) and Julia's peak memory.
+     York's), Julia's peak memory and the simulation's staging folder at its largest.
 
 A job whose DONE exists is skipped unless --force, so a batch can be resubmitted whole after failures; --force deletes
 the old DONE first. A failed job leaves FAILED instead: the last 40 log lines if the simulation failed, the Python
@@ -175,7 +175,7 @@ def summary(results):
     if (results / "timing.json").exists():
         t = json.loads((results / "timing.json").read_text())
         s.update(objective=t.get("objective_total"), steps=t.get("steps"),
-                 execute_min=round(t.get("execute_seconds", 0) / 60, 1))
+                 execute_min=round(t.get("execute_seconds", 0) / 60, 1), staging_gb=t.get("staging_gb"))
     if (results / "unserved_summary.csv").exists():
         with open(results / "unserved_summary.csv") as f:
             rows = list(csv.DictReader(f))
@@ -233,10 +233,14 @@ def main(argv=None):
     started = time.time()
     info = dict(row, index=i, site=os.environ.get("SITE"), image=os.environ.get("IMAGE"),
                 code_version=os.environ.get("CODE_VERSION"), host=platform.node(),
-                started=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                started=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                scratch=str(scratch), scratch_free_gb=round(shutil.disk_usage(scratch).free / 2**30, 1))
     try:
         config, sources = stage(row, data_url, work)
         info["series_sources"] = sources
+        # The staged inputs' size. With SCRATCH in memory, the job's memory is at most Julia's peak plus this and the
+        # staging folder at its largest (staging_gb in timing.json).
+        info["inputs_gb"] = round(sum(f.stat().st_size for f in work.rglob("*") if f.is_file()) / 2**30, 3)
         if overlap_days(row, config) > 0:
             info["overlap_years_found"] = neighbor_years(sources, int(row["year"]))
         code, status, results, solver, threads, peak_gb = run_julia(row, config, work, code_root)

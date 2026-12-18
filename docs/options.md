@@ -239,6 +239,9 @@ Each optional key has the default given with it. `src/network_options.jl` descri
 - `mip_gap`: the solver's relative MIP gap (default 0.01).
 - `time_limit`: the solver's time limit for each step, in seconds (default 10000).
 - `threads`: the number of threads the solver uses (default: the solver's own).
+- `results_cache_mib`: the size, in MiB, of PowerSimulations' results cache, the memory that keeps results already
+  written to the run's results file so they can be read back (default 128; PowerSimulations' own default is 1024). It
+  sets how many written results stay in memory, not how often results are written.
 - `start_step`: the first step to simulate, counting steps of `interval` hours from 1 January (default 1).
 - `max_steps`: the most steps to simulate from `start_step` (default: to the end of the year); with `start_step`, it
   selects a window of the year.
