@@ -115,7 +115,8 @@ PSI.get_multiplier_value(::HydroLevelLimitParameter, d::PSY.HydroReservoir, ::Hy
 
 """
 ACORN's decision problem: PowerSimulations' default build, then the period ends of the reservoirs, if the template
-has a HydroReservoir model.
+has a HydroReservoir model, and the cost on the flows with the neighbors, if `TIE_HURDLE` is above 0
+(`add_tie_hurdle!` in neighbors.jl).
 """
 struct ACORNProblem <: PSI.DefaultDecisionProblem end
 
@@ -126,6 +127,7 @@ function PSI.build_model!(model::PSI.DecisionModel{ACORNProblem})
     PSI.build_impl!(container, template, sys)
     haskey(PSI.get_device_models(template), :HydroReservoir) &&
         add_period_ends!(container, PSI.get_model(template, PSY.HydroReservoir), sys)
+    TIE_HURDLE[] > 0 && add_tie_hurdle!(container, sys, TIE_HURDLE[])
     return
 end
 

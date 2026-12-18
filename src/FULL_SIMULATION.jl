@@ -149,6 +149,10 @@ flexible_demand      = options["flexible_demand"]
 overlap_days         = options["overlap_days"]
 hydrogen_fuel        = options["hydrogen_fuel"]
 neighbor_nodes = neighbors_mode == "nodes"
+# $/MWh on the net flow between New York and each neighbor, which ACORNProblem's build reads (add_tie_hurdle! in
+# neighbors.jl)
+tie_hurdle           = options["tie_hurdle"]
+TIE_HURDLE[] = Float64(tie_hurdle)
 # With "sources", every Source sits on a New York bus, so nothing is injected at the ISO-NE, PJM and IESO buses: their
 # branches would only carry loop flow from New York's own dispatch, held to the ratings of the border branches.
 build_external = neighbor_nodes || external_buses
@@ -159,6 +163,7 @@ println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), inte
 println("Flexible demand: " * join([s.fraction > 0 ?
     "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
     for (c, s) in sort(collect(flexible_demand))], "; "))
+tie_hurdle > 0 && println("Tie hurdle: $(tie_hurdle) \$/MWh on each neighbor's net flow with New York")
 
 # Every file the run reads (src/inputs.jl). The run stops here, before anything is built, if any of them is missing.
 let inputs = ACORN.required_inputs(options, sim_year; run_dir=ENV["RUN_DIR"], series_dir=ENV["TIMESERIES_DIR"],
@@ -1102,7 +1107,7 @@ set_service_model!(template_uc,
 
 models = SimulationModels(
     decision_models=[
-        DecisionModel{hydro_energy_periods ? ACORNProblem : PSI.GenericOpProblem}(
+        DecisionModel{hydro_energy_periods || tie_hurdle > 0 ? ACORNProblem : PSI.GenericOpProblem}(
             template_uc,
             sys,
             name="UC",
@@ -1263,6 +1268,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
         "options" => Dict("transmission_ratings" => transmission_ratings, "tie_limits" => tie_limits_mode,
                           "neighbor_tie_caps" => neighbor_tie_caps, "source_schedules" => source_schedules,
                           "internal_interface_slack" => internal_slack, "interface_penalty" => interface_penalty,
+                          "tie_hurdle" => tie_hurdle,
                           "zonal_shedding" => zonal_shedding, "thermal_formulation" => thermal_formulation,
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
                           "ny_output_floor" => thermal_formulation == "full_load_dispatch" ? ny_output_floor : nothing,

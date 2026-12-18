@@ -259,6 +259,14 @@ region's generators at that region's LBMP, so the offset costs it nothing.
     its contracts, so the HQ Sources keep their hourly caps. The option's default, `"hourly"`, keeps decision 13's caps.
 15. With `source_schedules: "fixed"`, Hydro-Québec's ties follow fixed hourly schedules rather than priced imports
     under hourly caps.
+16. With `tie_hurdle` above 0, a cost in $/MWh on the net flow between New York and each neighbor, in either direction.
+    New York's and the neighbors' shedding have the same penalty, so in an hour when both shed, moving 1 MW of shedding
+    from one to the other leaves the objective unchanged. In the demonstration's 28 reference cases with modeled
+    neighbors, New York sent IESO a net 3,747 GWh in hours when both shed, while operators cut exports before shedding
+    their own load. A higher penalty on New York's side alone would make the neighbors send New York power while they
+    shed. The cost on the net flow makes a region that is shedding keep its own power, and it favors no region. Power
+    that crosses New York from one neighbor to another pays the cost at both borders. With `price_duals`, the prices
+    include the cost (`docs/outputs.md`).
 
 ## Where the inputs come from
 
@@ -309,8 +317,3 @@ uses one `fuel_price_file` for every weather year.
 - Neighbor pumped storage has no table of its own: genx-tools writes it into `storage_config.csv` with the batteries,
   so ACORN builds it like a battery and `zonal.nc` types it `battery`. The neighbors' CO2 and curtailment are in
   `zonal.nc` and `unit_summary.csv` only, and their CO2 leaves out biomass.
-- Which side sheds: New York's and the neighbors' shedding have the same penalty (`load_shed_penalty`). In an hour when
-  both shed and the network can carry 1 MW more from one to the other within its limits, moving 1 MW of shedding from
-  one side to the other leaves the objective unchanged, so the split between New York's and a neighbor's unserved
-  energy is arbitrary and can differ between solvers. A penalty a few $/MWh higher on one side would settle it; which
-  side should shed first is not decided.

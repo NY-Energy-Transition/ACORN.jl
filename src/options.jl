@@ -196,6 +196,16 @@ const OPTIONS = [
         `Ties_*` interfaces, so the flows to ISO-NE, PJM and IESO are limited by the border branches' ratings, the
         corridors and the links' limits (`hvdc_config.csv`); the HQ Sources keep their hourly caps.""";
         check=(v, s) -> (v in ("static", "hourly") || error("neighbor_tie_caps must be \"static\" or \"hourly\""); v)),
+    option("tie_hurdle", 0.0, "Neighbors and ties", raw"""
+        a cost in $/MWh (default 0) on the net flow between New York and each neighbor (ISO-NE, PJM and IESO),
+        in either direction, for `neighbors: "nodes"`. The shedding penalty is the same in every region, so
+        without the cost the optimizer is indifferent between shedding in New York and in a neighbor, and it
+        can send power to a neighbor that is shedding while New York sheds too. With it, a region that is
+        shedding keeps its own power, as an operator cuts exports before shedding its own load, and power
+        still flows wherever the price difference exceeds the cost. The objective includes the cost
+        (`docs/neighbors.md`).""";
+        check=(v, s) -> (v isa Real && !(v isa Bool) && v >= 0 ||
+                         error("tie_hurdle must be a non-negative number (\$/MWh)"); Float64(v))),
     option("source_schedules", "none", "Neighbors and ties", raw"""
         `"none"` (default) or `"fixed"`. `"fixed"` fixes the flow of each Source with a column in
         `tie_schedule_<YEAR>.csv` (`datetime` as in `tie_limits_<YEAR>.csv`, then MW per Source, such as
@@ -516,6 +526,8 @@ function _check_combinations(o, config)
               "their own buses, at load_shed_penalty")
     o["neighbor_ev"] && !nodes &&
         println("neighbor_ev: no neighbors' load with neighbors \"sources\", so their EV load is not read")
+    o["tie_hurdle"] > 0 && !nodes &&
+        error("tie_hurdle needs neighbors \"nodes\": with \"sources\", the Sources' prices set the cost of trade")
     o["thermal_derating"] !== nothing && o["thermal_formulation"] != "full_load_dispatch" &&
         error("thermal_derating needs thermal_formulation \"full_load_dispatch\": PowerSimulations' other dispatch " *
               "formulations ignore an availability series")

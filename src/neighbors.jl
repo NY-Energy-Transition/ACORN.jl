@@ -533,6 +533,158 @@ function add_tie_caps!(sys, df_ext, caps, penalty)
     return bounds
 end
 
+# --- tie_hurdle: a cost on each neighbor's net flow with New York ---
+
+"""
+The cost of the `tie_hurdle` option in \$/MWh, which FULL_SIMULATION.jl sets before the model is built and
+`ACORNProblem`'s build reads (src/hydro_periods.jl). At 0 the model has no such cost.
+"""
+const TIE_HURDLE = Ref(0.0)
+
+struct TieNetImport <: PSI.VariableType end
+struct TieNetExport <: PSI.VariableType end
+struct TieNetFlowConstraint <: PSI.ConstraintType end
+
+"""
+    tie_borders(sys)
+
+Each neighbor's border with New York, with the neighbors as `SOURCE_REGIONS` groups the regions (ISONE, PJM, IESO):
+the AC branches (`Line`, `Transformer2W`) and the HVDC links (`TwoTerminalGenericHVDCLine`) with one end in the
+neighbor's regions and the other outside every region of `NEIGHBOR_REGIONS`. Each comes with the direction that counts
+its flow into New York as positive: 1.0 when its from-bus is the neighbor's, -1.0 when its to-bus is. Returns
+neighbor => (branches=[name => direction], links=[name => direction]) for each neighbor with a border.
+"""
+function tie_borders(sys)
+    area(b) = PSY.get_name(PSY.get_area(b))
+    borders = Dict{String, NamedTuple{(:branches, :links),
+                                      Tuple{Vector{Pair{String, Float64}}, Vector{Pair{String, Float64}}}}}()
+    for src in values(SOURCE_REGIONS)
+        function direction(component)
+            f, t = area(PSY.get_arc(component).from), area(PSY.get_arc(component).to)
+            f in src.regions && !(t in NEIGHBOR_REGIONS) && return 1.0
+            t in src.regions && !(f in NEIGHBOR_REGIONS) && return -1.0
+            return 0.0
+        end
+        branches, links = Pair{String, Float64}[], Pair{String, Float64}[]
+        for br in PSY.get_components(PSY.get_available, PSY.ACBranch, sys)
+            br isa PSY.TwoTerminalGenericHVDCLine && continue     # an ACBranch in PowerSystems; a link below
+            d = direction(br)
+            iszero(d) && continue
+            br isa Union{PSY.Line, PSY.Transformer2W} ||
+                error("tie_hurdle: border branch $(PSY.get_name(br)) is a $(nameof(typeof(br))), whose flow the " *
+                      "model does not build (only Line and Transformer2W)")
+            push!(branches, PSY.get_name(br) => d)
+        end
+        for l in PSY.get_components(PSY.get_available, PSY.TwoTerminalGenericHVDCLine, sys)
+            d = direction(l)
+            iszero(d) || push!(links, PSY.get_name(l) => d)
+        end
+        isempty(branches) && isempty(links) && continue
+        borders[src.name] = (branches=sort(branches), links=sort(links))
+    end
+    return borders
+end
+
+"""
+    add_tie_hurdle!(container, sys, cost)
+
+Add `cost` \$/MWh on the net flow between New York and each neighbor of `tie_borders`, in either direction. In each
+hour the neighbor's net flow into New York, f_t (its border branches' and links' flows with their directions), is
+split as f_t = m_t - x_t with m_t, x_t >= 0, and cost × (m_t + x_t) enters the objective. At the optimum one of the two
+is 0, so the cost is cost × |f_t|.
+
+The shedding penalty is the same in every region, so without this cost the optimizer is indifferent between shedding
+load in New York and in a neighbor, and it can send power to a neighbor that is shedding while New York sheds too. With
+the cost, shifting shedding from one region to another costs more than it saves, so a region that is shedding keeps
+its own power, as an operator who cuts exports before shedding its own load would. Power from a region with some to
+spare still flows wherever the shedding it avoids is worth more than the cost, and flows that enter and leave a
+neighbor's border in the same hour cancel in its net flow. Under the PTDF network model only; the model's steps must
+be hourly.
+"""
+function add_tie_hurdle!(container, sys, cost)
+    PSI.get_resolution(container) == Dates.Millisecond(Dates.Hour(1)) ||
+        error("tie_hurdle is in \$/MWh over hourly steps, so the model's resolution must be 1 hour")
+    borders = tie_borders(sys)
+    isempty(borders) && error("tie_hurdle: no branch or link joins New York and ISO-NE, PJM or IESO")
+    for src in values(SOURCE_REGIONS)
+        haskey(borders, src.name) && continue
+        any(b -> PSY.get_name(PSY.get_area(b)) in src.regions, PSY.get_components(PSY.ACBus, sys)) &&
+            @warn "tie_hurdle: $(src.name) has buses but no available branch or link to New York, so no cost on " *
+                  "its flows"
+    end
+    # The built flows of the AC branches, by name; a merged parallel circuit has one flow (branch_flow_key)
+    flows = Dict{String, Any}()
+    for T in (PSY.Line, PSY.Transformer2W)
+        PSI.has_container_key(container, PSI.PTDFBranchFlow, T) || continue
+        e = PSI.get_expression(container, PSI.PTDFBranchFlow(), T)
+        foreach(n -> flows[n] = e, axes(e, 1))
+    end
+    has_links = any(b -> !isempty(b.links), values(borders))
+    has_links && !PSI.has_container_key(container, PSI.FlowActivePowerVariable, PSY.TwoTerminalGenericHVDCLine) &&
+        error("tie_hurdle: the model has no flows for the HVDC links")
+    link_flow = has_links ? PSI.get_variable(container, PSI.FlowActivePowerVariable(),
+                                              PSY.TwoTerminalGenericHVDCLine) : nothing
+    names = sort(collect(keys(borders)))
+    time_steps = PSI.get_time_steps(container)
+    jm = PSI.get_jump_model(container)
+    m = PSI.add_variable_container!(container, TieNetImport(), PSY.Area, names, time_steps)
+    x = PSI.add_variable_container!(container, TieNetExport(), PSY.Area, names, time_steps)
+    con = PSI.add_constraints_container!(container, TieNetFlowConstraint(), PSY.Area, names, time_steps)
+    per_unit_cost = cost * PSI.get_base_power(container)   # flows are in per unit of the system base
+    for g in names
+        keyed = Dict{String, Float64}()     # flow key => direction, each key once
+        for (b, d) in borders[g].branches
+            key = branch_flow_key(b, keys(flows))
+            key === nothing && error("tie_hurdle: the model has no flow for border branch $b")
+            get(keyed, key, d) == d ||
+                error("tie_hurdle: the merged circuit $key has border branches in opposite directions")
+            keyed[key] = d
+        end
+        for t in time_steps
+            f = JuMP.AffExpr(0.0)
+            for (key, d) in keyed
+                JuMP.add_to_expression!(f, d, flows[key][key, t])
+            end
+            for (l, d) in borders[g].links
+                JuMP.add_to_expression!(f, d, link_flow[l, t])
+            end
+            m[g, t] = JuMP.@variable(jm, base_name="TieNetImport_$(g)_$(t)", lower_bound=0.0)
+            x[g, t] = JuMP.@variable(jm, base_name="TieNetExport_$(g)_$(t)", lower_bound=0.0)
+            con[g, t] = JuMP.@constraint(jm, m[g, t] - x[g, t] == f)
+            PSI.add_to_objective_invariant_expression!(container, per_unit_cost * (m[g, t] + x[g, t]))
+        end
+    end
+    # PowerSimulations gave JuMP the objective at the end of build_impl!, before this cost existed, and rebuilds it
+    # from the expression above only from the second step on, so the first step needs the cost set in JuMP too
+    for g in names, t in time_steps
+        JuMP.set_objective_coefficient(jm, m[g, t], per_unit_cost)
+        JuMP.set_objective_coefficient(jm, x[g, t], per_unit_cost)
+    end
+    # With price_duals, the constraint's duals too, which bus_lmps (zonal_results.jl) adds to the prices
+    any(k -> PSI.get_entry_type(k) === PSI.CopperPlateBalanceConstraint, PSI.get_dual_keys(container)) &&
+        PSI.add_dual_container!(container, TieNetFlowConstraint, PSY.Area, names, time_steps)
+    println("  Cost on the net flow with each neighbor: $(cost) \$/MWh (" *
+            join(["$g: $(length(borders[g].branches)) branches, $(length(borders[g].links)) links" for g in names],
+                 "; ") * ")")
+    return
+end
+
+"""
+    tie_price_row(branches, branch_row)
+
+The coefficients of a neighbor's `TieNetFlowConstraint` dual in the buses' prices, with `branches` the neighbor's
+border branches and directions (`tie_borders`) and `branch_row(name)` a branch's PTDF row over the buses. The
+constraint is m - x - (net flow into New York) = 0, so the flows enter it with the opposite sign of an interface
+limit's, and the row is minus the directed sum of the branches' rows. The links have no PTDF and add nothing.
+"""
+function tie_price_row(branches, branch_row)
+    row = zeros(length(branch_row(first(branches).first)))
+    for (br, d) in branches
+        row .-= d .* branch_row(br)
+    end
+    return row
+end
+
 """
     export_neighbors(res, sys, path; nb, shed_units=nothing)
 
