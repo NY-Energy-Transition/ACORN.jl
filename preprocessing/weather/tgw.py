@@ -1,6 +1,6 @@
 """IM3/HyperFACETS Thermodynamic Global Warming (TGW) WRF output.
 
-Directory layout as used in srikrishnan-lab/acorn-julia (`generate_tgw_filelist`):
+Directory layout as used in acorn-julia (`generate_tgw_filelist`):
   <root>/<scenario>_<first>_<last>/hourly/tgw_wrf_<scenario>_hourly_<year>*.nc
 e.g. scenario_years="historical_1980_2019", with root the directory that holds the experiments' folders.
 

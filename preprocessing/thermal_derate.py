@@ -5,7 +5,7 @@ Goal: an hourly `max_active_power` ratio per ThermalStandard (0-1), from the sam
 
 Inputs
   - plant-site hourly air temperature from a WeatherSource (nearest cell to each plant's bus), and near-surface
-    humidity if the product has it, for wet-bulb temperature (check TGW's hourly variable list on Hopper);
+    humidity if the product has it, for wet-bulb temperature (check TGW's hourly variable list);
   - plant technology from thermal_config.csv (UnitType) and the hydrogen units (combined cycle);
   - cooling type per plant (once-through, recirculating, air-cooled), which the configs do not have yet: EIA-860
     schedule 6.2 lists it by plant.
