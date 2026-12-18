@@ -1,0 +1,34 @@
+# Build the documentation site (docs/make.jl) on every pull request, and publish it to the gh-pages branch, which
+# GitHub Pages serves, from main (the "dev" version) and from each version tag.
+name: docs
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # deploydocs pushes to gh-pages
+  statuses: write
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.12"
+      - uses: julia-actions/cache@v2
+      # The model's packages at the versions in Manifest.toml, then Documenter
+      - run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
+      - run: julia --project=docs docs/make.jl
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
