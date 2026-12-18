@@ -1,9 +1,11 @@
-# heat_rate_basis: the heating value at which the unit tables give their heat rates. ACORN's fuel prices and CO2 factors
-# are per MMBtu at the higher heating value (HHV), as U.S. data give them: 40 CFR 98's table C-1, whose factors
-# CO2_KG_PER_MMBTU takes (src/post_process.jl), gives them per MMBtu at the "high heat value". With "lhv", the heat
-# rates are read as lower heating value (LHV) rates, and each fuel-burning unit's rates are multiplied by its fuel's
-# ratio of higher to lower heating value before the model is built, so that its fuel use, fuel cost and CO2 rise by that
-# ratio in the dispatch and in every output.
+# heat_rate_basis: the heating value at which the unit tables give their heat rates, in MMBtu of fuel per MWh. ACORN's
+# CO2 factors (CO2_KG_PER_MMBTU, src/post_process.jl, from the EPA GHG Emission Factors Hub) are per MMBtu at the higher
+# heating value (HHV). Its fuel prices, the hydrogen units' hydrogen_fuel_price (hydrogen_config.csv) and the COST_1 of
+# the neighbors' constant-cost hydrogen and renewable natural gas units are taken to be per HHV MMBtu too, as U.S. fuel
+# prices are quoted; their sources do not state a basis. With "lhv", the heat rates are read as lower heating value
+# (LHV) rates. Each fuel-burning unit's rates are then multiplied by its fuel's ratio of higher to lower heating value
+# before the model is built. Its fuel use, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in every
+# output.
 
 # Higher and lower heating values from GREET (Argonne National Laboratory), as the Hydrogen Analysis Resource Center
 # publishes them in "Lower and Higher Heating Values of Fuels", the values of the page's calculator, accessed
@@ -13,7 +15,8 @@
 const NATURAL_GAS_HHV_PER_LHV = 1_089 / 983
 """U.S. conventional diesel, for distillate fuel oil (Fuel Oil 2) and kerosene: 128,450 Btu/gal LHV, 137,380 HHV."""
 const DISTILLATE_HHV_PER_LHV = 137_380 / 128_450
-"""Residual oil (Fuel Oil 6): 140,352.5 Btu/gal LHV, 150,110 HHV."""
+"""Residual oil (Fuel Oil 6): 140,352.5 Btu/gal LHV, 150,110 HHV. GREET derives this LHV from the HHV with conventional
+diesel's ratio, so the ratio is diesel's, not one measured for residual oil."""
 const RESIDUAL_OIL_HHV_PER_LHV = 150_110 / 140_352.5
 """Coal (wet basis), with the characteristics GREET assumes for electric power production: 19,546,300 Btu/ton LHV,
 20,608,570 HHV."""
@@ -83,30 +86,22 @@ end
     neighbor_heat_rates_to_hhv!(th, basis; hydrogen_fuel="hydrogen")
 
 The neighbors' thermal_config.csv (src/neighbors.jl): with `basis` "lhv", multiply `HeatRateLM_1` and `HeatRateLM_0`
-of each unit that burns a priced fuel (one with a `fuel_price_column`) by its fuel's ratio, stopping if the fuel has
-none. A unit with a constant marginal cost (`COST_1`, no `fuel_price_column`) whose fuel has a ratio and whose
-`HeatRateLM_1` is positive, as genx-tools writes its hydrogen-fired units (`COST_1` their heat rate times the hydrogen
-price), has `COST_1` multiplied too. The other constant-cost units, such as nuclear (Uranium) and biomass, whose costs
-do not come from a heat rate and a fuel price, are left as they are. With "hhv", `th` is left as it is.
+of each unit priced from the fuel price file (one with a `fuel_price_column`) by its fuel's ratio, stopping if the
+fuel has none. A unit without a `fuel_price_column` costs a constant `COST_1` \$/MWh. If its fuel has a ratio and its
+`HeatRateLM_1` is positive, as for genx-tools' hydrogen and renewable natural gas units (whose `COST_1` is the heat
+rate times the fuel price), its heat rates and `COST_1` are multiplied too. Uranium and biomass have no ratio, so
+nuclear and biomass units are left as they are. With "hhv", `th` is left as it is.
 """
 function neighbor_heat_rates_to_hhv!(th, basis; hydrogen_fuel="hydrogen")
     basis == "hhv" && return th
-    factor = ones(nrow(th))
-    has_cost = hasproperty(th, :COST_1)
-    for (i, r) in enumerate(eachrow(th))
-        priced = !ismissing(r.fuel_price_column) && !isempty(strip(string(r.fuel_price_column)))
+    priced = [!ismissing(c) && !isempty(strip(string(c))) for c in th.fuel_price_column]
+    factor = map(eachrow(th), priced) do r, p
+        p && return hhv_ratio(r.FuelType, basis; hydrogen_fuel, unit=string(r.Name))
         fuel = heat_rate_fuel(r.FuelType, hydrogen_fuel)
-        if priced
-            factor[i] = hhv_ratio(r.FuelType, basis; hydrogen_fuel, unit=string(r.Name))
-        elseif haskey(HHV_PER_LHV, fuel) && !ismissing(r.HeatRateLM_1) && r.HeatRateLM_1 > 0
-            factor[i] = HHV_PER_LHV[fuel]
-        end
+        return haskey(HHV_PER_LHV, fuel) && !ismissing(r.HeatRateLM_1) && r.HeatRateLM_1 > 0 ? HHV_PER_LHV[fuel] : 1.0
     end
     _scale_column!(th, :HeatRateLM_1, factor)
     _scale_column!(th, :HeatRateLM_0, factor)
-    if has_cost
-        constant = [ismissing(r.fuel_price_column) || isempty(strip(string(r.fuel_price_column))) for r in eachrow(th)]
-        _scale_column!(th, :COST_1, ifelse.(constant, factor, 1.0))
-    end
+    _scale_column!(th, :COST_1, ifelse.(priced, 1.0, factor))
     return th
 end

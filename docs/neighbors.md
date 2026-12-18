@@ -184,8 +184,8 @@ Outputs, besides the usual files:
   both `"hourly"`, the `Ties_*` interfaces with their hourly limits (`lb_mw`, `ub_mw`) and slacks.
 - The CO2 and curtailment CSV files cover New York's units only. `zonal.nc` and `unit_summary.csv` also cover the
   neighbor regions' units: their generation, available and curtailed power, and the fuel and CO2 of the units with a
-  `fuel_price_column` (gas and coal, as genx-tools writes them). The units with a constant `COST_1` (nuclear, biomass
-  and hydrogen) burn no fuel in the model, so their fuel and CO2 are not counted.
+  `fuel_price_column` (gas and coal, as genx-tools writes them) or with a constant `COST_1` and a heat rate (hydrogen
+  and renewable natural gas; `docs/outputs.md`). Nuclear and biomass units' fuel and CO2 are not counted.
 - The objective includes the neighbors' production cost, so it cannot be compared with a `"sources"` run's.
 - `scripts/compare_runs.py` adds each region's hourly net flow into New York, from `neighbors.csv`, to the imports and
   exports.

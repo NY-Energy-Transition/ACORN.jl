@@ -182,9 +182,10 @@ dispatchable run-of-river unit, as New York's large hydro, whatever its `is_smal
 bus's wind units are built as one wind unit, its solar units as one solar unit and its hydro units as one hydro unit
 (`merge_by_bus`); with `"units"`, the default, each row is a unit.
 
-Returns `(bus_load, bus_zone, units, regions, renewable)`: each neighbor bus's hourly load (MW) and region, a table of
-the units (unit, region, technology, bus, pmax_mw), the regions in `loads.csv` and the wind and solar units built
-(the rows of `renewable_config.csv`, or the merged units, with their Name and `technology`).
+Returns `(bus_load, bus_zone, units, regions, renewable, thermal)`: each neighbor bus's hourly load (MW) and region, a
+table of the units (unit, region, technology, bus, pmax_mw), the regions in `loads.csv`, the wind and solar units built
+(the rows of `renewable_config.csv`, or the merged units, with their Name and `technology`) and `thermal_config.csv`
+with its heat rates (and `COST_1`) as the model uses them.
 """
 function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
                           storage_cost, ev=false, renewables="units", heat_rate_basis="hhv", hydrogen_fuel="hydrogen")
@@ -348,7 +349,7 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         println("  Neighbor $(region): mean load $(round(mean_load; digits=0)) MW; capacity (MW) " *
                 join(["$(r.technology) $(round(r.mw; digits=0))" for r in eachrow(caps)], ", "))
     end
-    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions, renewable=built)
+    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions, renewable=built, thermal=th)
 end
 
 """

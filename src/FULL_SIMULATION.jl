@@ -238,8 +238,8 @@ df_solar_dpv = CSV.read(joinpath(gen_dir, "solar_dpv_config.csv"), DataFrame)
 
 df_hydrogen  = CSV.read(joinpath(gen_dir, "hydrogen_config.csv"), DataFrame)
 df_pump  = CSV.read(joinpath(gen_dir, "pumped_config.csv"), DataFrame)
-# heat_rate_basis "lhv": the heat rates to the higher heating value of each unit's fuel, here, before anything reads
-# them (src/model/heat_rate_basis.jl); the neighbors' table is converted where it is read
+# With heat_rate_basis "lhv", New York's heat rates are converted here to the higher heating value of each unit's fuel,
+# before anything reads them (src/model/heat_rate_basis.jl). build_neighbors! converts the neighbors' table.
 ACORN.heat_rates_to_hhv!(df_thermal, heat_rate_basis; fuels=df_thermal.FuelType, columns=(:HeatRateLM_1, :HeatRateLM_0),
                          hydrogen_fuel, units=df_thermal.Name)
 ACORN.heat_rates_to_hhv!(df_hydrogen, heat_rate_basis; fuels=fill("hydrogen", nrow(df_hydrogen)),
@@ -817,10 +817,8 @@ if neighbor_nodes
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
-neighbor_thermal = neighbors === nothing ? nothing :
-                   ACORN.neighbor_heat_rates_to_hhv!(
-                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
-                       heat_rate_basis; hydrogen_fuel)
+# The neighbors' thermal table as build_neighbors! read it, with its heat rates (and COST_1) as the model uses them
+neighbor_thermal = neighbors === nothing ? nothing : neighbors.thermal
 # Every unit the model dispatches, with its generation or storage type and fuel, for zonal.nc and unit_summary.csv; it
 # stops here, before the simulation, if a fuel has no CO2 factor
 unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen, hydro_large=df_hydro_large,

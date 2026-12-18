@@ -336,27 +336,31 @@ const OPTIONS = [
         check=(v, s) -> check_thermal_derating(v),
         inputs=(v, o, run_dir) -> v === nothing ? Input[] : [series("temperature")]),
     option("heat_rate_basis", "hhv", "Thermal units", raw"""
-        `"hhv"` (default) or `"lhv"`, the heating value at which the unit tables give their heat rates
-        (`HeatRateLM_1` and `HeatRateLM_0` of `thermal_config.csv` and the neighbors' `thermal_config.csv`,
-        `hydrogen_heat_rate` of `hydrogen_config.csv`). ACORN's fuel prices and CO2 factors are per MMBtu at the
-        higher heating value (HHV), as U.S. data give them (40 CFR 98, table C-1, gives its CO2 factors per MMBtu at
-        the "high heat value"). `"lhv"` reads the heat rates as lower heating value (LHV) rates, a sensitivity for
-        inputs whose basis is not stated: each fuel-burning unit's heat rates are multiplied by its fuel's ratio of
-        higher to lower heating value before the model is built, so its fuel, fuel cost and CO2 per MWh rise by that
-        ratio, in the dispatch and in every output.
-        - The ratios: 1.108 for natural gas and renewable natural gas (`hydrogen_fuel: "rng"`), 1.070 for distillate
-          fuel oil (Fuel Oil 2) and kerosene, 1.070 for residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for
-          hydrogen. They come from GREET's heating values (Argonne National Laboratory), as the Hydrogen Analysis
-          Resource Center publishes them
-          (https://h2tools.org/hyarc/calculator-tools/lower-and-higher-heating-values-fuels, accessed 18 December
-          2026): conventional diesel's for kerosene, which the table does not list, and coal's for electric power
-          production. Hydrogen's come from the heating values that `hydrogen_balance` uses, which
-          GREET's table matches.
-        - A neighbor unit with a constant marginal cost (`COST_1`) whose fuel has a ratio, such as a hydrogen-fired
-          unit, whose `COST_1` genx-tools writes as its heat rate times the hydrogen price, has its `COST_1`
-          multiplied too. Nuclear units and the neighbors' biomass units, whose costs do not come from a heat rate, are
-          unchanged. With `"lhv"`, a priced unit whose fuel has no ratio stops the run
-          (`src/model/heat_rate_basis.jl`).""";
+        `"hhv"` (default) or `"lhv"`, the heating value at which the unit tables give their heat rates, in MMBtu per MWh
+        (`HeatRateLM_1` and `HeatRateLM_0` of `thermal_config.csv` and of the neighbors' `thermal_config.csv`, and
+        `hydrogen_heat_rate` of `hydrogen_config.csv`). ACORN's CO2 factors are per MMBtu at the higher heating value
+        (HHV), as the EPA GHG Emission Factors Hub gives them (`src/post_process.jl`). Its fuel prices, the hydrogen
+        units' `hydrogen_fuel_price` and the `COST_1` of the neighbors' hydrogen and renewable natural gas units are
+        taken to be per HHV MMBtu too, as U.S. fuel prices are quoted. Their sources do not state a basis, and neither
+        does GenX's fuel table, the source of the hydrogen prices in runs built from GenX's portfolios. `"lhv"` reads
+        the heat rates as lower heating value (LHV) rates, for a sensitivity run on inputs whose basis is not stated.
+        Each fuel-burning unit's heat rates are then multiplied by its fuel's ratio of higher to lower heating value
+        before the model is built. Its fuel use, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in
+        every output.
+        - The ratios are 1.108 for natural gas and renewable natural gas, 1.070 for distillate fuel oil (Fuel Oil 2),
+          kerosene and residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for hydrogen. They come from GREET's heating
+          values (Argonne National Laboratory), as the Hydrogen Analysis Resource Center publishes them
+          (https://h2tools.org/hyarc/calculator-tools/lower-and-higher-heating-values-fuels, accessed 18 December 2026),
+          with coal's for electric power production. The table does not list kerosene, which takes conventional diesel's
+          ratio, and GREET derives residual oil's lower heating value with diesel's ratio. Hydrogen's ratio comes from
+          the heating values that `hydrogen_balance` uses, from the Alternative Fuels Data Center, which GREET's table
+          matches.
+        - A neighbor unit without a `fuel_price_column` costs a constant `COST_1` $/MWh. If its fuel has a ratio and its
+          `HeatRateLM_1` is positive, as for the hydrogen and renewable natural gas units that genx-tools writes (whose
+          `COST_1` is the heat rate times the fuel price), its `COST_1` is multiplied by the ratio too. Uranium and
+          biomass have no ratio, so nuclear and biomass units are unchanged.
+        - With `"lhv"`, the run stops if one of New York's thermal units, or a neighbor unit with a `fuel_price_column`,
+          burns a fuel with no ratio (`src/model/heat_rate_basis.jl`).""";
         check=(v, s) -> (v in HEAT_RATE_BASES || error("heat_rate_basis must be \"hhv\" or \"lhv\""); v)),
 
     # --- Storage and hydro ---
@@ -472,7 +476,8 @@ const OPTIONS = [
         `neighbors: "nodes"`, the neighbors' units with `FuelType` Hydrogen. With `"rng"` they burn renewable natural
         gas: `zonal.nc` labels their fuel `rng`, as `co2_by_unit.csv` does for New York's units, and their CO2, at
         EPA's 52.07 kg/MMBtu for biogas, is biogenic, in `co2_biogenic_t` and not in `co2_t`. The dispatch is the same
-        either way.""";
+        either way, except with `heat_rate_basis: "lhv"`, which converts the units' heat rates at the ratio of the fuel
+        they burn: 1.183 for hydrogen and 1.108 for renewable natural gas.""";
         check=(v, s) -> (v in HYDROGEN_FUELS || error("hydrogen_fuel must be \"hydrogen\" or \"rng\""); v)),
 ]
 

@@ -78,24 +78,26 @@ end
 end
 
 @testset "neighbor_heat_rates_to_hhv! (the neighbors' table)" begin
-    # as genx-tools writes it: priced gas and coal, constant-cost nuclear, biomass and hydrogen
+    # as genx-tools writes it: priced gas and coal (COST_1 0), constant-cost nuclear, biomass and hydrogen (COST_1 the
+    # heat rate times the hydrogen price), a turbine added to burn renewable natural gas at a constant cost, and a
+    # constant-cost hydrogen unit without a heat rate
     neighbors() = DataFrame(
-        Name=["PJM gas", "PJM coal", "PJM nuclear", "ISNE biomass", "PJM hydrogen"],
-        FuelType=["Natural Gas", "Coal", "Uranium", "Biomass", "Hydrogen"],
-        fuel_price_column=["pjm_gas", "pjm_coal", missing, missing, ""],
-        HeatRateLM_1=[7.2, 10.1, 10.4, 13.5, 6.5], HeatRateLM_0=[50.0, 80.0, 0.0, 0.0, 0.0],
-        COST_1=[missing, missing, 7.0, 35.0, 6.5 * 20.0])
+        Name=["PJM gas", "PJM coal", "PJM nuclear", "ISNE biomass", "PJM hydrogen", "IESO rng ct", "ISNE hydrogen"],
+        FuelType=["Natural Gas", "Coal", "Uranium", "Biomass", "Hydrogen", "rng", "Hydrogen"],
+        fuel_price_column=["NG_A2E", "coal_NY", missing, missing, "", missing, missing],
+        HeatRateLM_1=[7.2, 10.1, 10.4, 13.5, 6.5, 9.9, 0.0], HeatRateLM_0=[50.0, 80.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        COST_1=[0.0, 0.0, 7.0, 35.0, 6.5 * 20.0, 9.9 * 29.26, 150.0])
     th = neighbors()
     @test ACORN.neighbor_heat_rates_to_hhv!(th, "hhv") === th
     @test isequal(th, neighbors())
 
     th = ACORN.neighbor_heat_rates_to_hhv!(neighbors(), "lhv")
     gas, coal, h2 = 1_089 / 983, 20_608_570 / 19_546_300, 61_013 / 51_585
-    @test th.HeatRateLM_1 ≈ [7.2 * gas, 10.1 * coal, 10.4, 13.5, 6.5 * h2]
-    @test th.HeatRateLM_0 ≈ [50.0 * gas, 80.0 * coal, 0.0, 0.0, 0.0]
-    # COST_1 scales only for the hydrogen-fired unit, whose cost is its heat rate times the hydrogen price
-    @test all(ismissing, th.COST_1[1:2])
-    @test th.COST_1[3:5] ≈ [7.0, 35.0, 6.5 * 20.0 * h2]
+    @test th.HeatRateLM_1 ≈ [7.2 * gas, 10.1 * coal, 10.4, 13.5, 6.5 * h2, 9.9 * gas, 0.0]
+    @test th.HeatRateLM_0 ≈ [50.0 * gas, 80.0 * coal, 0.0, 0.0, 0.0, 0.0, 0.0]
+    # COST_1 scales only for the constant-cost units whose cost is a heat rate times a fuel price: the hydrogen unit
+    # with a heat rate and the renewable natural gas turbine
+    @test th.COST_1 ≈ [0.0, 0.0, 7.0, 35.0, 6.5 * 20.0 * h2, 9.9 * 29.26 * gas, 150.0]
 
     # with hydrogen_fuel "rng", the hydrogen-fired unit takes natural gas's ratio
     th = ACORN.neighbor_heat_rates_to_hhv!(neighbors(), "lhv"; hydrogen_fuel="rng")
@@ -111,7 +113,4 @@ end
     end
     @test err isa ErrorException
     @test occursin("\"Wood\"", err.msg) && occursin("PJM gas", err.msg)
-    # a table without COST_1
-    th = select(neighbors(), Not(:COST_1))[1:2, :]
-    @test ACORN.neighbor_heat_rates_to_hhv!(th, "lhv").HeatRateLM_1 ≈ [7.2 * gas, 10.1 * coal]
 end
