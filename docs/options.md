@@ -208,6 +208,24 @@ Each optional key has the default given with it. `src/network_options.jl` descri
     years' files too. A file whose `datetime` column does not hold ACORN's 2019 timestamps, or with a value outside
     −60 to 60 °C, stops the run. The log prints each fleet's mean and lowest available share
     (`src/model/thermal_derating.jl`).
+- `heat_rate_basis`: `"hhv"` (default) or `"lhv"`, the heating value at which the unit tables give their heat rates
+  (`HeatRateLM_1` and `HeatRateLM_0` of `thermal_config.csv` and the neighbors' `thermal_config.csv`,
+  `hydrogen_heat_rate` of `hydrogen_config.csv`). ACORN's fuel prices and CO2 factors are per MMBtu at the higher
+  heating value (HHV), as U.S. data give them (40 CFR 98, table C-1, gives its CO2 factors per MMBtu at the "high heat
+  value"). `"lhv"` reads the heat rates as lower heating value (LHV) rates, a sensitivity for inputs whose basis is
+  not stated: each fuel-burning unit's heat rates are multiplied by its fuel's ratio of higher to lower heating value
+  before the model is built, so its fuel, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in every
+  output.
+  - The ratios: 1.108 for natural gas and renewable natural gas (`hydrogen_fuel: "rng"`), 1.070 for distillate fuel
+    oil (Fuel Oil 2) and kerosene, 1.070 for residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for hydrogen. They
+    come from GREET's heating values (Argonne National Laboratory), as the Hydrogen Analysis Resource Center publishes
+    them (https://h2tools.org/hyarc/calculator-tools/lower-and-higher-heating-values-fuels, accessed 18 December
+    2026): conventional diesel's for kerosene, which the table does not list, and coal's for electric power
+    production. Hydrogen's come from the heating values that `hydrogen_balance` uses, which GREET's table matches.
+  - A neighbor unit with a constant marginal cost (`COST_1`) whose fuel has a ratio, such as a hydrogen-fired unit,
+    whose `COST_1` genx-tools writes as its heat rate times the hydrogen price, has its `COST_1` multiplied too.
+    Nuclear units and the neighbors' biomass units, whose costs do not come from a heat rate, are unchanged. With
+    `"lhv"`, a priced unit whose fuel has no ratio stops the run (`src/model/heat_rate_basis.jl`).
 
 ### Storage and hydro
 

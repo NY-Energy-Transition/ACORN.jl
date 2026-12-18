@@ -33,6 +33,8 @@ option(name, default, section, doc; check=_as_is, inputs=_no_inputs) = (; name, 
 const THERMAL_FORMULATION_NAMES = ("basic_dispatch", "dispatch_no_min", "basic_uc", "full_load_dispatch")
 # The fuel of the hydrogen units with each value of the option hydrogen_fuel
 const HYDROGEN_FUELS = ("hydrogen", "rng")
+# The heating values at which the unit tables can give their heat rates (src/model/heat_rate_basis.jl)
+const HEAT_RATE_BASES = ("hhv", "lhv")
 const MAX_OVERLAP_DAYS = 31
 # The hours of every simulated year (src/year_overlap.jl)
 const YEAR_HOURS = 8760
@@ -333,6 +335,29 @@ const OPTIONS = [
           (`src/model/thermal_derating.jl`).""";
         check=(v, s) -> check_thermal_derating(v),
         inputs=(v, o, run_dir) -> v === nothing ? Input[] : [series("temperature")]),
+    option("heat_rate_basis", "hhv", "Thermal units", raw"""
+        `"hhv"` (default) or `"lhv"`, the heating value at which the unit tables give their heat rates
+        (`HeatRateLM_1` and `HeatRateLM_0` of `thermal_config.csv` and the neighbors' `thermal_config.csv`,
+        `hydrogen_heat_rate` of `hydrogen_config.csv`). ACORN's fuel prices and CO2 factors are per MMBtu at the
+        higher heating value (HHV), as U.S. data give them (40 CFR 98, table C-1, gives its CO2 factors per MMBtu at
+        the "high heat value"). `"lhv"` reads the heat rates as lower heating value (LHV) rates, a sensitivity for
+        inputs whose basis is not stated: each fuel-burning unit's heat rates are multiplied by its fuel's ratio of
+        higher to lower heating value before the model is built, so its fuel, fuel cost and CO2 per MWh rise by that
+        ratio, in the dispatch and in every output.
+        - The ratios: 1.108 for natural gas and renewable natural gas (`hydrogen_fuel: "rng"`), 1.070 for distillate
+          fuel oil (Fuel Oil 2) and kerosene, 1.070 for residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for
+          hydrogen. They come from GREET's heating values (Argonne National Laboratory), as the Hydrogen Analysis
+          Resource Center publishes them
+          (https://h2tools.org/hyarc/calculator-tools/lower-and-higher-heating-values-fuels, accessed 18 December
+          2026): conventional diesel's for kerosene, which the table does not list, and coal's for electric power
+          production. Hydrogen's come from the heating values that `hydrogen_balance` uses, which
+          GREET's table matches.
+        - A neighbor unit with a constant marginal cost (`COST_1`) whose fuel has a ratio, such as a hydrogen-fired
+          unit, whose `COST_1` genx-tools writes as its heat rate times the hydrogen price, has its `COST_1`
+          multiplied too. Nuclear units and the neighbors' biomass units, whose costs do not come from a heat rate, are
+          unchanged. With `"lhv"`, a priced unit whose fuel has no ratio stops the run
+          (`src/model/heat_rate_basis.jl`).""";
+        check=(v, s) -> (v in HEAT_RATE_BASES || error("heat_rate_basis must be \"hhv\" or \"lhv\""); v)),
 
     # --- Storage and hydro ---
     option("storage_discharge_cost", 1.0, "Storage and hydro", raw"""

@@ -124,6 +124,7 @@ output_floor         = options["output_floor"]
 ny_output_floor      = options["ny_output_floor"]
 floor_ramp           = options["floor_ramp"]
 thermal_derating     = options["thermal_derating"]       # nothing for false
+heat_rate_basis      = options["heat_rate_basis"]
 source_reservation   = options["source_reservation"]
 ny_load_multiplier   = options["ny_load_multiplier"]
 solver_name          = options["solver"]
@@ -155,6 +156,7 @@ build_external = neighbor_nodes || external_buses
 println("Options: ratings=$(transmission_ratings), ties=$(tie_limits_mode), internal interface slack=$(internal_slack), " *
         "zonal shedding=$(zonal_shedding), thermal=$(thermal_formulation), neighbors=$(neighbors_mode), " *
         "thermal derating=$(thermal_derating === nothing ? "off" : "quantile $(thermal_derating)"), " *
+        "heat rates=$(uppercase(heat_rate_basis)), " *
         "solver=$(solver_name), results=$(results_detail)")
 println("Flexible demand: " * join([s.fraction > 0 ?
     "$(c) fraction $(s.fraction), advance $(s.max_advance_hours) h, delay $(s.max_delay_hours) h" : "$(c) off"
@@ -236,6 +238,12 @@ df_solar_dpv = CSV.read(joinpath(gen_dir, "solar_dpv_config.csv"), DataFrame)
 
 df_hydrogen  = CSV.read(joinpath(gen_dir, "hydrogen_config.csv"), DataFrame)
 df_pump  = CSV.read(joinpath(gen_dir, "pumped_config.csv"), DataFrame)
+# heat_rate_basis "lhv": the heat rates to the higher heating value of each unit's fuel, here, before anything reads
+# them (src/model/heat_rate_basis.jl); the neighbors' table is converted where it is read
+ACORN.heat_rates_to_hhv!(df_thermal, heat_rate_basis; fuels=df_thermal.FuelType, columns=(:HeatRateLM_1, :HeatRateLM_0),
+                         hydrogen_fuel, units=df_thermal.Name)
+ACORN.heat_rates_to_hhv!(df_hydrogen, heat_rate_basis; fuels=fill("hydrogen", nrow(df_hydrogen)),
+                         columns=(:hydrogen_heat_rate,), hydrogen_fuel, units=df_hydrogen.name)
 
 
 # Fuel prices (fixed year, expanded to hourly)
@@ -805,12 +813,14 @@ if neighbor_nodes
     neighbors = build_neighbors!(sys, joinpath(ENV["RUN_DIR"], "config", "neighbors"), year_series, hourly_fuelcost,
                                  df_bus; fuel_mapping=fuel_mapping, pm_mapping=pm_mapping,
                                  renewable_cost=renewable_cost, storage_cost=storage_cost, ev=neighbor_ev,
-                                 renewables=neighbor_renewables)
+                                 renewables=neighbor_renewables, heat_rate_basis, hydrogen_fuel)
 end
 neighbor_regions = neighbors === nothing ? String[] : neighbors.regions
 
 neighbor_thermal = neighbors === nothing ? nothing :
-                   CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame)
+                   ACORN.neighbor_heat_rates_to_hhv!(
+                       CSV.read(joinpath(ENV["RUN_DIR"], "config", "neighbors", "thermal_config.csv"), DataFrame),
+                       heat_rate_basis; hydrogen_fuel)
 # Every unit the model dispatches, with its generation or storage type and fuel, for zonal.nc and unit_summary.csv; it
 # stops here, before the simulation, if a fuel has no CO2 factor
 unit_types = unit_catalog(; thermal=df_thermal, nuclear=df_nuclear, hydrogen=df_hydrogen, hydro_large=df_hydro_large,
@@ -1267,7 +1277,7 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "output_floor" => thermal_formulation == "full_load_dispatch" ? output_floor : nothing,
                           "ny_output_floor" => thermal_formulation == "full_load_dispatch" ? ny_output_floor : nothing,
                           "floor_ramp" => thermal_formulation == "full_load_dispatch" ? floor_ramp : nothing,
-                          "thermal_derating" => thermal_derating,
+                          "thermal_derating" => thermal_derating, "heat_rate_basis" => heat_rate_basis,
                           "source_reservation" => source_reservation, "price_duals" => price_duals,
                           "ny_load_multiplier" => ny_load_multiplier,
                           "interconnect_prices" => config["interconnect_prices"], "export_price" => export_price,
