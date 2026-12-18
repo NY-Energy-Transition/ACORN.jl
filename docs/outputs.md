@@ -32,9 +32,9 @@ empty and has no `timing.json`, so that it never deletes a folder it didn't writ
 
 Times are 2019 timestamps whatever the simulated year (`DateTime`, one row per simulated hour of the year), since ACORN
 labels every input series with 2019 timestamps. With `overlap_days`, the run also simulates days of the previous and
-next years (`overlap_days` in `README.md`). The hourly files cover only the year's hours (or those of the window that
-`start_step` and `max_steps` select), and `optimizer_stats.csv` only the year's steps; `timing.json` records the warm-up
-steps (below). Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are A to K; with
+next years (`overlap_days` in `docs/options.md`). The hourly files cover only the year's hours (or those of the window
+that `start_step` and `max_steps` select), and `optimizer_stats.csv` only the year's steps; `timing.json` records the
+warm-up steps (below). Power is in MW and energy in MWh unless a column's name says otherwise. NY zones are A to K; with
 `neighbors: "nodes"`, the neighbor regions are ISONE, PJM_East, PJM_Rest and IESO.
 
 | File | Written | One row per | Columns |
@@ -47,10 +47,10 @@ steps (below). Power is in MW and energy in MWh unless a column's name says othe
 | `simulation.log` | always | | PowerSimulations' log |
 | `optimizer_stats.csv` | always | step | PowerSimulations' optimizer statistics: objective, termination status, solve time, MIP gap |
 | `branches.csv` | always | branch | `branch`, `kind`, `from_bus`, `to_bus`, `from_zone`, `to_zone`, `rating_mw` (the rating in the network data, also for a branch whose flow a `BR_` interface limits), `hourly_rating`, `hours_at_limit` |
-| `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus. With `monitored_branches: "limited"` (the default), the unmonitored branches' flows are computed from the PTDF and the buses' net injections; the run applies the same computation to the monitored branches and compares it with their built flows (`monitored_branches` in `README.md`) |
+| `branch_flows.csv` | always | hour | `DateTime`, then one column per branch: flow from its from-bus to its to-bus. With `monitored_branches: "limited"` (the default), the unmonitored branches' flows are computed from the PTDF and the buses' net injections; the run applies the same computation to the monitored branches and compares it with their built flows (`monitored_branches` in `docs/options.md`) |
 | `zone_flows.csv` | always | hour | `DateTime`, then one column per pair of zones or regions that a branch or link connects, `<from>-><to>`: net flow from the first to the second |
 | `ties.csv` | always | hour and `Source` | `DateTime`, `source`, `bus`, `zone`, `import_mw`, `export_mw`, `import_cap_mw`, `export_cap_mw` (for a Source with a schedule, the schedule's import and export) |
-| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw` (the directed sum of the interface's branch flows), `lb_mw`, `ub_mw`, `slack_up_mw` (flow below `lb_mw`), `slack_down_mw` (flow above `ub_mw`), `kind` (`branch` for a `BR_<branch>` interface, which limits one branch's flow to its rating in the network data, as `branch_flow_limits` in `README.md` describes; `interface` for the others) |
+| `interfaces.csv` | always | hour and interface | `DateTime`, `interface`, `flow_mw` (the directed sum of the interface's branch flows), `lb_mw`, `ub_mw`, `slack_up_mw` (flow below `lb_mw`), `slack_down_mw` (flow above `ub_mw`), `kind` (`branch` for a `BR_<branch>` interface, which limits one branch's flow to its rating in the network data, as `branch_flow_limits` in `docs/options.md` describes; `interface` for the others) |
 | `unserved_by_zone.csv` | always | hour | `DateTime`, one column per NY zone (then per neighbor region), `reference_bus_unserved_mw`, `reference_bus_excess_mw` |
 | `unserved_by_bus.csv` | always | hour and shed unit, hours with shedding only | `DateTime`, `unit`, `bus`, `zone`, `shed_mw` |
 | `unserved_summary.csv` | always | NY zone, plus one row for the reference-bus slack | `zone`, `unserved_mwh`, `hours`, `peak_mw`, `longest_run_h` |
@@ -83,6 +83,12 @@ equals `backlog_end_mwh` less that starting backlog (`export_flexible_demand`).
 The docstrings of `export_network_flows` and `export_curtailment` (`src/post_process.jl`), `export_neighbors`
 (`src/neighbors.jl`), `write_price_inputs` (`src/network_options.jl`) and `export_flexible_demand`
 (`src/flexible_demand.jl`) define each column; `zonal.nc` and `unit_summary.csv` are described below.
+
+Curtailment is available energy that the model did not use. For wind, utility-scale solar and large hydro, available
+energy is the hourly capacity factor times Pmax, and curtailment is that minus dispatch. Distributed solar and small
+hydro are not dispatched: `FULL_SIMULATION.jl` subtracts them from the bus loads before the optimization. In hours
+when they exceed a zone's gross load, the zone's bus loads are set to 0 and the excess is lost. That loss appears
+with type `behind_meter` in `curtailment_hourly.csv` and `curtailment_summary.csv`.
 
 ## zonal.nc
 

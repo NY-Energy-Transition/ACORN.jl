@@ -8,6 +8,12 @@ listed at the end.
 
 ## Neighbors as Sources (the default)
 
+By default (`neighbors: "sources"`), the model does not represent the generation and load of the neighboring systems.
+Each neighbor works like a generator with no ramp or Pmin constraints. Exports are a last resort to absorb excess supply
+(overgeneration), not a way to earn revenue. The simulation needs the flexibility of exports: under the default
+`thermal_formulation`, every ThermalStandard unit (the fossil-fuel, nuclear and hydrogen units) runs at or above its
+Pmin, and when load is below their combined output at Pmin, the problem is infeasible without exports.
+
 Each neighbor is one or more `PSY.Source` units (`config/grid/external_interconnects.csv`), each on a New York bus,
 which import up to `if_max_mw` at the price `interconnect_prices[interface]` and export up to `-if_min_mw` at
 `export_price` (`src/FULL_SIMULATION.jl`, the loop after "External interconnects"):
@@ -40,9 +46,10 @@ paper's meta-repository) writes from a GenX solution.
 ## The option `"neighbors": "nodes"`
 
 With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
-- Sources: only the rows of `external_interconnects.csv` whose `interface` is `HQ`. With `tie_limits: "hourly"`, the
-  HQ Sources follow `tie_limits_<year>.csv` as in a `"sources"` run. With `source_schedules: "fixed"`, an HQ Source
-  with a column in `tie_schedule_<year>.csv` follows that schedule instead, at no cost (`README.md`).
+- Sources: only the rows of `external_interconnects.csv` whose `interface` is `HQ`. With `tie_limits: "hourly"`, the HQ
+  Sources follow `tie_limits_<year>.csv` as in a `"sources"` run. With `source_schedules: "fixed"`, an HQ Source with a
+  column in `tie_schedule_<year>.csv` follows that schedule instead, at no cost (`source_schedules` in
+  `docs/options.md`).
 - Corridors: as with `"sources"`, from every row of `external_interconnects.csv` that lists border branches, so
   `IF_NEISO_corridor` (-1400 to 1400 MW over 29-37 and 35-73), `IF_IESO_corridor` (-1600 to 1950 MW over 48-100,
   54-102 and 54-103) and `IF_PJM_corridor` (-2975 to 2975 MW over 66-134, 67-138 and 75-124). The links are not in
@@ -59,7 +66,7 @@ With `"nodes"`, `src/FULL_SIMULATION.jl` and `src/neighbors.jl` build:
   stay unrated.
 - Links: each row of `hvdc_config.csv` with a nonzero `status` becomes a lossless `TwoTerminalGenericHVDCLine` (device
   model `HVDCTwoTerminalLossless`) from `from_bus` (external) to `to_bus` (New York), with its flow between `Pmin` and
-  `Pmax`. In `test_run`, these limits are NYISO's transfer capabilities (sources in `README.md`): NPX1385CSC 21-80
+  `Pmax`. In `test_run`, these limits are NYISO's transfer capabilities (sources in `docs/inputs.md`): NPX1385CSC 21-80
   (the Cross-Sound Cable and the 1385 Northport-Norwalk cable) at ±530 MW, Neptune 124-79 and HTP 125-81 at 0 to 660
   MW (imports only) and VFT 125-81 at ±315 MW.
 - Tie limits to ISO-NE, PJM and IESO: the ratings of the border branches (`rating_A` in `branch_config.csv`: 29-37
@@ -124,7 +131,7 @@ A run with `"nodes"` needs these files besides those of a `"sources"` run.
 |---|---|
 | `config/neighbors/loads.csv` | region, bus_id, share; regions `ISONE`, `PJM_East`, `PJM_Rest`, `IESO`; each region's shares sum to 1 |
 | `config/neighbors/monthly_factors.csv` | month, factor; 12 rows, for every region. Or region, month, factor; 12 rows for each region of `loads.csv`. Optionally `add_mw`, MW added to the region's load in every hour of the month |
-| `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh), and optionally `floor_practice` and `floor_engineering` (`full_load_dispatch`'s floors, fractions of Pmax; see `output_floor` in the README) |
+| `config/neighbors/thermal_config.csv` | the columns of `config/gen/thermal_config.csv`, plus `region` and `fuel_price_column` (a column of the run's fuel price file, or empty for a constant marginal cost of `COST_1` $/MWh), and optionally `floor_practice` and `floor_engineering` (`full_load_dispatch`'s floors, fractions of Pmax; see `output_floor` in `docs/options.md`) |
 | `config/neighbors/renewable_config.csv` | the columns of `config/gen/wind_config.csv`, plus `region` and `kind` (`wind` or `solar`); a wind row needs `technology` `onshore_wind` or `offshore_wind` (genx-tools writes it), or a name with one of the prefixes in `docs/outputs.md`, or the run stops |
 | `config/neighbors/hydro_config.csv` | the columns of `config/gen/hydro_config.csv`, plus `region` |
 | `config/neighbors/storage_config.csv` | optional; the columns of `config/gen/storage_config.csv`, plus `region` |
@@ -240,7 +247,7 @@ By Vivek:
      checked.
   6. The validation below is not run yet.
   7. The links' limits are those of `hvdc_config.csv`. Changed on 2026-12-16 to NYISO's transfer capabilities
-     (`README.md`): Neptune and HTP 660 MW for imports only, VFT ±315 MW; NPX1385CSC keeps ±530 MW.
+     (`docs/inputs.md`): Neptune and HTP 660 MW for imports only, VFT ±315 MW; NPX1385CSC keeps ±530 MW.
   8. The corridors leave out the links, and the HQ Sources keep `tie_limits: "hourly"`.
   9. The tie limits to ISO-NE, PJM and IESO are the ratings of the border branches and the links, not GenX's hourly
      caps.
