@@ -35,7 +35,7 @@ repository. [docs/inputs.md](docs/inputs.md) describes each input and its source
   Vahmani, P., Stansfield, A., Reed, K., Thurber, T., Ullrich, P., and Rice, J. S. (2022). IM3/HyperFACETS
   Thermodynamic Global Warming (TGW) Simulation Datasets [Data set]. https://doi.org/10.57931/1885756
 - Load and renewable series: the 1983 example series come from britols/sienna_ny. For other years,
-  [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl), a separate package, writes the baseline,
+  [NYLoadModel.jl](https://github.com/acorn-model/NYLoadModel.jl), a separate package, writes the baseline,
   residential, commercial and EV load.
 
 ## Installation
@@ -61,13 +61,13 @@ scripts need `jq`, and `run_simulation_parallel.sh` also needs GNU parallel.
 If you have a Gurobi license, save `gurobi.lic` in your home directory. Then:
 
 ```
-git clone https://github.com/NY-Energy-Transition/ACORN.jl.git
+git clone https://github.com/acorn-model/ACORN.jl.git
 cd ACORN.jl
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 uv sync   # only for the Python tools: preprocessing and analysis scripts
 ```
 
-The load model is the separate package [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl),
+The load model is the separate package [NYLoadModel.jl](https://github.com/acorn-model/NYLoadModel.jl),
 installed on its own; its README shows how it writes ACORN's load files. Releases up to v0.6.0 include it as the
 submodule `ny-load-model/`; to use one, check out its tag and then the submodule:
 `git checkout v0.6.0 && git submodule update --init`.
@@ -154,7 +154,7 @@ Each year's results are in `runs/<RUN_NAME>/output/<CLIMATE_SCENARIO>/<YEAR>/`:
 ## Contribution Guidelines
 
 To report a bug or propose a change, open an issue or a pull request at
-https://github.com/NY-Energy-Transition/ACORN.jl.
+https://github.com/acorn-model/ACORN.jl.
 
 ## API Reference
 

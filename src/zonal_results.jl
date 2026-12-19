@@ -13,7 +13,7 @@ const MERGED_TYPES = ["wind", "solar"]
 const CURTAILABLE_TYPES = ["hydro", "wind_onshore", "wind_offshore", "solar_upv", "wind", "solar"]
 const STORAGE_TYPES = ["battery", "pumped_hydro"]
 # The values of a wind unit's `technology`, and the name prefixes that genx-tools gives wind units after GenX's
-# technologies (src/genx.jl in NY-Energy-Transition/genx-tools)
+# technologies (src/genx.jl in acorn-model/genx-tools)
 const WIND_TECHNOLOGIES = Dict("offshore_wind" => "wind_offshore", "onshore_wind" => "wind_onshore")
 const WIND_NAME_PREFIXES = ("offshorewind_" => "wind_offshore", "landbasedwind_" => "wind_onshore",
                             "onshore_wind_turbine_" => "wind_onshore")

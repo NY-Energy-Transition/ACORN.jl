@@ -87,7 +87,7 @@ from the weather, not the capacity.
 > 2019. With `overlap_days`, the hours taken from the neighboring years are labeled with the hours just before and
 > after 2019 (late December 2018 and early January 2020), and no output holds them.
 
-The load model, the separate package [NYLoadModel.jl](https://github.com/NY-Energy-Transition/NYLoadModel.jl),
+The load model, the separate package [NYLoadModel.jl](https://github.com/acorn-model/NYLoadModel.jl),
 also writes the load configs (`config/load/`) of the baseline, residential and commercial components; it writes no EV
 config, so a run keeps its own `load_ev_config.csv`. Its baseline series are at the load level of its last training
 year (2019 with the commands in its README), so `load_scaling` 1.0 for `base` keeps that level. It writes the
