@@ -208,8 +208,28 @@ function _fuel_price_column(zone, fuel)
     error("Undefined fuel type: $fuel")
 end
 
-function _add_fuel_cost(heatrate1, heatrate0, zone, fuel, pmin, priceTable)
+"""
+    burn_rng!(thermal)
+
+With ny_gas_fuel "rng", New York's gas units burn renewable natural gas: each row of `thermal` (thermal_config.csv)
+whose `FuelType` is "Natural Gas" or "NG" gets the `FuelType` "rng", which prices the unit at rng_fuel_price in every
+hour (`_add_fuel_cost`) and counts its stack CO2 as biogenic in the outputs. Returns a Bool vector of the rows changed.
+"""
+function burn_rng!(thermal)
+    thermal.FuelType = String.(thermal.FuelType)
+    gas = in.(thermal.FuelType, Ref(("Natural Gas", "NG")))
+    thermal.FuelType[gas] .= "rng"
+    return gas
+end
+
+# A unit's heat-rate curve and its fuel price in each hour of priceTable: its zone's column for its fuel, or, for
+# renewable natural gas ("rng", New York's gas units with ny_gas_fuel "rng"), rng_price in every hour
+function _add_fuel_cost(heatrate1, heatrate0, zone, fuel, pmin, priceTable; rng_price=nothing)
     heat_rate_curve = LinearCurve(heatrate1, heatrate0)
+    if fuel == "rng"
+        rng_price === nothing && error("a unit burning renewable natural gas needs rng_fuel_price")
+        return heat_rate_curve, fill(Float64(rng_price), nrow(priceTable))
+    end
     return heat_rate_curve, priceTable[!, _fuel_price_column(zone, fuel)]
 end
 

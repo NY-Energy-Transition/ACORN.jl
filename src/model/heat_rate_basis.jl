@@ -25,9 +25,9 @@ const RESIDUAL_OIL_HHV_PER_LHV = 150_110 / 140_352.5
 const COAL_HHV_PER_LHV = 20_608_570 / 19_546_300
 
 """
-Each fuel's ratio of higher to lower heating value, by its name in the unit tables. Renewable natural gas ("rng", from
-`hydrogen_fuel`) takes natural gas's ratio. Hydrogen's comes from the heating values of src/queries/hydrogen_balance.jl
-(61,013 and 51,585 Btu/lb, from the Alternative Fuels Data Center), which GREET's table matches (61,012.6 and 51,585.0).
+Each fuel's ratio of higher to lower heating value, by its name in the unit tables. Renewable natural gas ("rng") takes
+natural gas's ratio. Hydrogen's comes from the heating values of src/queries/hydrogen_balance.jl (61,013 and 51,585
+Btu/lb, from the Alternative Fuels Data Center), which GREET's table matches (61,012.6 and 51,585.0).
 """
 const HHV_PER_LHV = Dict(
     "Natural Gas" => NATURAL_GAS_HHV_PER_LHV, "NG" => NATURAL_GAS_HHV_PER_LHV, "rng" => NATURAL_GAS_HHV_PER_LHV,

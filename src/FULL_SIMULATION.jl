@@ -149,6 +149,8 @@ results_detail       = options["results_detail"]
 flexible_demand      = options["flexible_demand"]
 overlap_days         = options["overlap_days"]
 hydrogen_fuel        = options["hydrogen_fuel"]
+ny_gas_fuel          = options["ny_gas_fuel"]
+rng_fuel_price       = options["rng_fuel_price"]
 neighbor_nodes = neighbors_mode == "nodes"
 # With "sources", every Source sits on a New York bus, so nothing is injected at the ISO-NE, PJM and IESO buses: their
 # branches would only carry loop flow from New York's own dispatch, held to the ratings of the border branches.
@@ -226,6 +228,11 @@ df_ifmap    = CSV.read(joinpath(grid_dir, "interfaceflow_mapping.csv"), DataFram
 
 gen_dir = joinpath(ENV["RUN_DIR"], "config", "gen")
 df_thermal  = CSV.read(joinpath(gen_dir, "thermal_config.csv"), DataFrame)
+if ny_gas_fuel == "rng"
+    ny_gas = burn_rng!(df_thermal)
+    println("New York's $(count(ny_gas)) gas units ($(round(sum(df_thermal.Pmax[ny_gas]); digits=0)) MW) burn " *
+            "renewable natural gas at $(rng_fuel_price) \$/MMBtu")
+end
 df_nuclear  = CSV.read(joinpath(gen_dir, "nuclear_config.csv"), DataFrame)
 nrow(df_nuclear) == 0 || ("COST_1" in names(df_nuclear) && !any(ismissing, df_nuclear.COST_1)) ||
     error("$(joinpath(gen_dir, "nuclear_config.csv")) needs a COST_1 column with each unit's marginal cost in " *
@@ -273,6 +280,7 @@ fuel_mapping = Dict(
     "Coal"        => ThermalFuels.COAL,
     "Fuel Oil 6"  => ThermalFuels.RESIDUAL_FUEL_OIL,
     "NG"          => ThermalFuels.NATURAL_GAS,
+    "rng"         => ThermalFuels.OTHER,          # renewable natural gas; OTHER, like the hydrogen units' fuel
 )
 
 ###############################################################################
@@ -491,7 +499,8 @@ println("Building thermal generators...")
 for gen in eachrow(df_thermal)
     bus = first(get_components(x -> PSY.get_number(x) == gen.bus_id, Bus, sys))
     heat_rate, fuel_cost_ts = _add_fuel_cost(
-        gen.HeatRateLM_1, gen.HeatRateLM_0, gen.zone, gen.FuelType, gen.Pmin, hourly_fuelcost)
+        gen.HeatRateLM_1, gen.HeatRateLM_0, gen.zone, gen.FuelType, gen.Pmin, hourly_fuelcost;
+        rng_price=rng_fuel_price)
     pm   = get(pm_mapping, gen.UnitType, PrimeMovers.ST)
     fuel = fuel_mapping[gen.FuelType]
     ramp_rate = gen.maxRamp10 / 10.0
@@ -1290,7 +1299,8 @@ open(joinpath(results_path, "timing.json"), "w") do io
                           "monitored_branches" => monitored_branches, "monitored_branch_count" => length(monitored),
                           "threads" => solver_threads, "time_limit" => time_limit,
                           "results_detail" => results_detail, "overlap_days" => overlap_days,
-                          "hydrogen_fuel" => hydrogen_fuel,
+                          "hydrogen_fuel" => hydrogen_fuel, "ny_gas_fuel" => ny_gas_fuel,
+                          "rng_fuel_price" => rng_fuel_price,
                           "flexible_demand" => Dict(c => Dict(pairs(s)) for (c, s) in flexible_demand)),
     ), 2)
 end
