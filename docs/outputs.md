@@ -67,6 +67,7 @@ warm-up steps (below). Power is in MW and energy in MWh unless a column's name s
 | `neighbor_ties.csv` | `neighbors: "nodes"` | hour and border branch or link | `DateTime`, `region`, `tie`, `kind`, `ext_bus`, `ny_bus`, `rating_mw`, `flow_to_ny_mw` |
 | `ptdf.csv` | `price_duals` | branch | `branch`, then one column per bus number: the branch's PTDF |
 | `interface_branches.csv` | `price_duals` | interface and branch | `interface`, `branch`, `direction` |
+| `tie_branches.csv` | `price_duals` with `tie_hurdle` | neighbor and border branch | `neighbor`, `branch`, `direction` (1 when the branch's flow from its from-bus counts as flow into New York) |
 
 After a run, `scripts/co2_attribution.jl` adds `co2_summary.csv`, `co2_hourly.csv` and `co2_accounting.csv` to the
 year's folder, and `scripts/hydrogen_balance.jl` adds `hydrogen_balance.csv` (below).
@@ -230,22 +231,26 @@ The LMP of bus b in hour t is the change in cost from serving one more MW at the
 
 ```
 LMP_b = (lambda + sum_l PTDF_lb (mu_ub_l + mu_lb_l)
-         + sum_i (sum_(l in i) d_il PTDF_lb) (nu_ub_i + nu_lb_i)) / base_power
+         + sum_i (sum_(l in i) d_il PTDF_lb) (nu_ub_i + nu_lb_i)
+         - sum_g (sum_(l in g) d_gl PTDF_lb) eta_g) / base_power
 ```
 
 lambda is the dual of the system balance (`CopperPlateBalanceConstraint`), mu the duals of the branch limits
 (`FlowRateConstraint`, upper and lower; with `monitored_branches: "limited"`, the monitored branches' only, since an
 unmonitored branch gets no 99999 MW limit, whose dual would be 0), nu the duals of the interface limits
-(`InterfaceFlowLimit`), and d_il the direction of branch l in interface i. PowerSimulations 0.33.5 minimizes cost,
-writes the balance as the sum of the injections equal to 0, and limits the flow of each branch it builds (its PTDF times
-the injections) and each interface's directed sum of flows, all in per unit of the system base. JuMP's dual of a
-constraint in a minimization is the derivative of the objective with respect to the constraint's right-hand side (JuMP
-1.30.0, the docstring of `shadow_price`: for `MIN_SENSE`, the shadow price is `dual` for `<=` and `-dual` for `>=`), and
-PowerSimulations stores `JuMP.dual` unchanged. A MW of load at bus b lowers its injection, so it raises the cost by the
-expression in parentheses, in $ per unit of the system base for the hour; dividing by `base_power` gives $/MWh. The
-duals come from the linear problem with the binary variables that `storage_reservation`, `source_reservation` and
-`thermal_formulation: "basic_uc"` add fixed at their solution values. An interface's links have no PTDF and add nothing
-to a bus's price.
+(`InterfaceFlowLimit`), d_il the direction of branch l in interface i, and, with `tie_hurdle`, eta_g the dual of the
+cost's constraint for neighbor g (`TieNetFlowConstraint`) and d_gl the direction of g's border branch l into New York.
+PowerSimulations 0.33.5 minimizes cost, writes the balance as the sum of the injections equal to 0, and limits the flow
+of each branch it builds (its PTDF times the injections) and each interface's directed sum of flows, all in per unit of
+the system base. JuMP's dual of a constraint in a minimization is the derivative of the objective with respect to the
+constraint's right-hand side (JuMP 1.30.0, the docstring of `shadow_price`: for `MIN_SENSE`, the shadow price is `dual`
+for `<=` and `-dual` for `>=`), and PowerSimulations stores `JuMP.dual` unchanged. A MW of load at bus b lowers its
+injection, so it raises the cost by the expression in parentheses, in $ per unit of the system base for the hour;
+dividing by `base_power` gives $/MWh. The duals come from the linear problem with the binary variables that
+`storage_reservation`, `source_reservation` and `thermal_formulation: "basic_uc"` add fixed at their solution values.
+An interface's links have no PTDF and add nothing to a bus's price. The hurdle's constraint sets each neighbor's net
+flow into New York equal to m - x, so the flows enter it with the opposite sign of an interface limit's; while that net
+flow is not 0, |eta_g| / `base_power` is the hurdle, and the prices on either side of the border differ by it.
 
 Penalties enter the prices. While an interface's slack is in use, its dual divided by `base_power` is the slack's
 penalty (`interface_penalty`, or `load_shed_penalty` / `base_power` $/MWh when `interface_penalty` is unset), so the

@@ -22,6 +22,9 @@
 #   interface_penalty         $/MWh                 cost of an interface slack. Unset: load_shed_penalty applied to a
 #                             per-unit slack, i.e. load_shed_penalty / base_power $/MWh
 #   zonal_shedding            true | false*         a Shed_<bus> unit at every load bus, cost load_shed_penalty $/MWh
+#   tie_hurdle                $/MWh (0*)            with neighbors "nodes", a cost on the net flow between New York and
+#                             each neighbor (ISO-NE, PJM, IESO) in either direction, so that a region that is shedding
+#                             keeps its own power (add_tie_hurdle! in neighbors.jl)
 #   thermal_formulation       "basic_dispatch"* | "dispatch_no_min" | "basic_uc" | "full_load_dispatch"
 #   output_floor              "practice"* | "engineering" | "none"  with full_load_dispatch, the column
 #                             floor_<output_floor> of nuclear_config.csv and the neighbors' thermal_config.csv that
@@ -513,6 +516,23 @@ function monitored_branch_set(sys; line_ratio=nothing)
 end
 
 """
+    branch_flow_key(name, built)
+
+The name of the flow that the model builds for branch `name`, among the PTDFBranchFlow names `built`: `name` itself,
+or, for a circuit of a parallel pair that PowerSimulations merged, the merged flow `<first circuit>double_circuit`
+(its circuits are `<first circuit>` and `<first circuit>~<k>`). `nothing` if the model has no flow for the branch.
+"""
+function branch_flow_key(name, built)
+    name in built && return name
+    for n in built
+        endswith(n, "double_circuit") || continue
+        m = chop(n; tail=length("double_circuit"))
+        (name == m || startswith(name, m * "~")) && return n
+    end
+    return nothing
+end
+
+"""
     check_monitored_branches(model, sys; line_ratio=nothing)
 
 Stop the run if the built DecisionModel `model` lacks the flow of a branch whose flow a constraint uses: a branch
@@ -528,8 +548,7 @@ function check_monitored_branches(model, sys; line_ratio=nothing)
         PSI.has_container_key(container, PSI.PTDFBranchFlow, T) || continue
         union!(built, axes(PSI.get_expression(container, PSI.PTDFBranchFlow(), T), 1))
     end
-    merged = [chop(n; tail=length("double_circuit")) for n in built if endswith(n, "double_circuit")]
-    has_flow(name) = name in built || any(m -> name == m || startswith(name, m * "~"), merged)
+    has_flow(name) = branch_flow_key(name, built) !== nothing
     needed = Set{String}()
     for iface in PSY.get_components(PSY.TransmissionInterface, sys)
         union!(needed, keys(PSY.get_direction_mapping(iface)))
@@ -571,5 +590,12 @@ function write_price_inputs(ptdf, sys, dir)
         push!(rows, (PSY.get_name(iface), br, Float64(d)))
     end
     CSV.write(joinpath(dir, "interface_branches.csv"), rows)
+    if TIE_HURDLE[] > 0
+        ties = DataFrame(neighbor=String[], branch=String[], direction=Float64[])
+        for (g, b) in sort(collect(tie_borders(sys))), (br, d) in b.branches
+            push!(ties, (g, br, d))
+        end
+        CSV.write(joinpath(dir, "tie_branches.csv"), ties)
+    end
     return
 end

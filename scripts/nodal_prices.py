@@ -2,15 +2,17 @@
 
 For a PTDF model, the price at bus b in hour t is the change in cost from serving one more MW there:
 
-    LMP_b = (lambda + sum_l PTDF_lb * (mu_ub_l + mu_lb_l) + sum_i sum_(l in i) d_il * PTDF_lb * (nu_ub_i + nu_lb_i)) / base
+    LMP_b = (lambda + sum_l PTDF_lb * (mu_ub_l + mu_lb_l) + sum_i sum_(l in i) d_il * PTDF_lb * (nu_ub_i + nu_lb_i)
+             - sum_g sum_(l in g) d_gl * PTDF_lb * eta_g) / base
 
 lambda: dual of the system balance (CopperPlateBalanceConstraint); mu: duals of the branch flow limits
 (FlowRateConstraint, ub and lb); nu: duals of the interface limits (InterfaceFlowLimit, ub and lb), with d_il the
-direction of branch l in interface i. For a minimization such as PSI's, JuMP's duals are derivatives of the
-objective with respect to each constraint's right-hand side, and PSI states flows in per-unit of the system base, so
-dividing by base (100 MVA) gives $/MWh. Interface and branch slacks, where allowed, cap the congestion terms at the
-slack penalty. PSI computes the duals with the binaries (storage and Source reservation, unit commitment) fixed at
-their solution values.
+direction of branch l in interface i; eta: with "tie_hurdle", the duals of the cost's constraint for each neighbor g
+(TieNetFlowConstraint), with d_gl the direction of border branch l into New York (tie_branches.csv). For a minimization
+such as PSI's, JuMP's duals are derivatives of the objective with respect to each constraint's right-hand side, and PSI
+states flows in per-unit of the system base, so dividing by base (100 MVA) gives $/MWh. Interface and branch slacks,
+where allowed, cap the congestion terms at the slack penalty. PSI computes the duals with the binaries (storage and
+Source reservation, unit commitment) fixed at their solution values.
 
 Zonal prices are load-weighted means of the bus prices. zonal.nc's lmp_usd_per_mwh holds the same prices, computed in
 src/zonal_results.jl, in every run with "price_duals": true, except in an hour when a zone has no load: there zonal.nc
@@ -100,6 +102,14 @@ def main(argv=None):
             mem = ib[(ib.interface == iface) & ib.branch.isin(ptdf.index)]
             row = (mem.direction.to_numpy()[:, None] * ptdf.loc[mem.branch].to_numpy()).sum(axis=0)
             congestion += np.outer(nu[iface].fillna(0.0).to_numpy(), row)
+    # tie_hurdle's constraint, m - x - (net flow into New York) = 0, has the flows with the opposite sign
+    eta = read_dual(res, "TieNetFlowConstraint__Area")
+    if eta is not None:
+        tb = pd.read_csv(res / "tie_branches.csv")
+        for g in eta.columns:
+            mem = tb[(tb.neighbor == g) & tb.branch.isin(ptdf.index)]
+            row = -(mem.direction.to_numpy()[:, None] * ptdf.loc[mem.branch].to_numpy()).sum(axis=0)
+            congestion += np.outer(eta[g].fillna(0.0).to_numpy(), row)
     if missing:
         print("warning: duals for branches not in ptdf.csv (left out):", sorted(missing))
 

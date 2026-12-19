@@ -227,13 +227,14 @@ end
     bus_lmps(res, sys, ptdf, base_power, times)
 
 Each bus's LMP in each of `times`, in \$/MWh, from the duals that `price_duals` records, as scripts/nodal_prices.py
-computes them: lambda + sum over branches l of PTDF_lb (mu_ub + mu_lb)_l + sum over interfaces i of
-(sum over the branches l of i of d_il PTDF_lb) (nu_ub + nu_lb)_i, divided by base_power. lambda is the dual of
-CopperPlateBalanceConstraint, mu of FlowRateConstraint and nu of InterfaceFlowLimit, and d_il the direction of branch l
-in interface i. docs/outputs.md derives the formula and its signs from PowerSimulations 0.33.5's constraints and the
-docstring of `shadow_price` in JuMP 1.30.0, and says how penalties enter the prices. The links of an interface have no
-PTDF and add nothing. Returns `(buses, lmp, lambda)`, or nothing without the balance duals or with more than one
-subnetwork.
+computes them: lambda + sum over branches l of PTDF_lb (mu_ub + mu_lb)_l + sum over interfaces i of (sum over the
+branches l of i of d_il PTDF_lb) (nu_ub + nu_lb)_i - sum over neighbors g of (sum over g's border branches l of d_gl
+PTDF_lb) eta_g, divided by base_power. lambda is the dual of CopperPlateBalanceConstraint, mu of FlowRateConstraint, nu
+of InterfaceFlowLimit and eta of TieNetFlowConstraint (with tie_hurdle), d_il the direction of branch l in interface i,
+and d_gl that of border branch l into New York. docs/outputs.md derives the formula and its signs from PowerSimulations
+0.33.5's constraints and the docstring of `shadow_price` in JuMP 1.30.0, and says how penalties enter the prices. The
+links of an interface have no PTDF and add nothing. Returns `(buses, lmp, lambda)`, or nothing without the balance
+duals or with more than one subnetwork.
 """
 function bus_lmps(res, sys, ptdf, base_power, times)
     lam = _read_long(res, "CopperPlateBalanceConstraint__System")
@@ -260,11 +261,19 @@ function bus_lmps(res, sys, ptdf, base_power, times)
         end
         return row
     end
+    # tie_hurdle's constraint for a neighbor (tie_price_row in neighbors.jl), whose duals the run records only with the
+    # hurdle, so the borders are found only then
+    borders = nothing
+    function tie_row(g)
+        borders === nothing && (borders = tie_borders(sys))
+        return tie_price_row(borders[g].branches, branch_row)
+    end
     keys_rows = [("FlowRateConstraint__Line__ub", branch_row), ("FlowRateConstraint__Line__lb", branch_row),
                  ("FlowRateConstraint__Transformer2W__ub", branch_row),
                  ("FlowRateConstraint__Transformer2W__lb", branch_row),
                  ("InterfaceFlowLimit__TransmissionInterface__ub", interface_row),
-                 ("InterfaceFlowLimit__TransmissionInterface__lb", interface_row)]
+                 ("InterfaceFlowLimit__TransmissionInterface__lb", interface_row),
+                 ("TieNetFlowConstraint__Area", tie_row)]
     for (key, row_of) in keys_rows
         df = _read_long(res, key)
         df === nothing && continue

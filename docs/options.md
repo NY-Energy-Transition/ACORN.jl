@@ -103,6 +103,12 @@ Each optional key has the default given with it. `src/network_options.jl` descri
 - `neighbor_tie_caps`: `"hourly"` (default) or `"static"`. With `neighbors: "nodes"` and `tie_limits: "hourly"`,
   `"static"` builds no `Ties_*` interfaces, so the flows to ISO-NE, PJM and IESO are limited by the border branches'
   ratings, the corridors and the links' limits (`hvdc_config.csv`); the HQ Sources keep their hourly caps.
+- `tie_hurdle`: a cost in $/MWh (default 0) on the net flow between New York and each neighbor (ISO-NE, PJM and
+  IESO), in either direction, for `neighbors: "nodes"`. The shedding penalty is the same in every region, so without
+  the cost the optimizer is indifferent between shedding in New York and in a neighbor, and it can send power to a
+  neighbor that is shedding while New York sheds too. With it, a region that is shedding keeps its own power, as an
+  operator cuts exports before shedding its own load, and power still flows wherever the price difference exceeds the
+  cost. The objective includes the cost (`docs/neighbors.md`).
 - `source_schedules`: `"none"` (default) or `"fixed"`. `"fixed"` fixes the flow of each Source with a column in
   `tie_schedule_<YEAR>.csv` (`datetime` as in `tie_limits_<YEAR>.csv`, then MW per Source, such as `Source_HQ_D_48`;
   positive into New York, negative out of it) to that column in every hour. Its flow costs nothing, and its
