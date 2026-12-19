@@ -126,6 +126,7 @@ These are the main keys of `simulation.json`; [docs/options.md](docs/options.md)
 | `tie_limits` | `"static"` | `"hourly"` reads hourly import and export limits for the ties |
 | `overlap_days` | `0` | days of the previous year run first, so the year starts from a warmed-up state |
 | `hydrogen_fuel` | `"hydrogen"` | `"rng"` counts the hydrogen units' fuel as renewable natural gas in the CO2 outputs |
+| `ny_gas_fuel` | `"gas"` | `"rng"` has New York's gas units burn renewable natural gas at `rng_fuel_price` ($/MMBtu) |
 | `price_duals` | `false` | `true` records each zone's hourly price (LMP) |
 | `results_detail` | `"zonal"` | `"full"` also writes PowerSimulations' own result tables |
 | `solver` | `"gurobi"` | or `"highs"` |

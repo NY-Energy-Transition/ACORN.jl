@@ -73,8 +73,9 @@ end
 
 # kg CO2 per MMBtu, EPA GHG Emission Factors Hub (2025 Hub, January 2025), Table 1 (stationary combustion), rows
 # "Natural Gas", "Distillate Fuel Oil No. 2", "Kerosene", "Residual Fuel Oil No. 6" and, for coal, "Mixed (Electric
-# Power Sector)". Hydrogen emits no CO2. Renewable natural gas ("rng", hydrogen_fuel: "rng") emits no fossil CO2; its
-# CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU). The Shed_ units are not in thermal_units, so they have no CO2 rows.
+# Power Sector)". Hydrogen emits no CO2. Renewable natural gas ("rng": the neighbors' rng units, and New York's units
+# with hydrogen_fuel or ny_gas_fuel "rng") emits no fossil CO2; its CO2 is biogenic (BIOGENIC_CO2_KG_PER_MMBTU). The
+# Shed_ units are not in thermal_units, so they have no CO2 rows.
 const CO2_KG_PER_MMBTU = Dict(
     "Natural Gas" => 53.06, "NG" => 53.06,
     "Fuel Oil 2" => 73.96, "Kerosene" => 75.20, "Fuel Oil 6" => 75.10,
@@ -236,7 +237,8 @@ Write the network, shedding and CO2 outputs for the simulated hours (MW unless s
 - `unserved_by_bus.csv`: hourly MW of each Shed_<bus> unit with its bus and zone, rows with shedding only;
 - `unserved_summary.csv`: per NY zone and for the reference-bus slack, MWh, hours, peak MW and longest run of hours;
   `unserved_summary_neighbors.csv` (neighbors "nodes" only): the same per neighbor region;
-- `co2_by_unit.csv`: generation (MWh), fuel (MMBtu), fossil CO2 and biogenic CO2 (t) per fossil or hydrogen unit;
+- `co2_by_unit.csv`: generation (MWh), fuel (MMBtu), fossil CO2 and biogenic CO2 (t) per New York thermal or hydrogen
+  unit;
 - `co2_hourly_by_zone.csv`: hourly fossil CO2 (t) per zone.
 
 Keywords: `interface_ratio`, `line_ratio` (hourly rating ratios, as attached), `tie_caps` (hourly MW import/export

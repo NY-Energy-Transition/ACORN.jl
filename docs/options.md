@@ -218,15 +218,15 @@ Each optional key has the default given with it. `src/network_options.jl` descri
   MMBtu per MWh (`HeatRateLM_1` and `HeatRateLM_0` of `thermal_config.csv` and of the neighbors' `thermal_config.csv`,
   and `hydrogen_heat_rate` of `hydrogen_config.csv`). ACORN's CO2 factors are per MMBtu at the higher heating value
   (HHV), as the EPA GHG Emission Factors Hub gives them (`src/post_process.jl`). Its fuel prices, the hydrogen units'
-  `hydrogen_fuel_price` and the `COST_1` of the neighbors' hydrogen and renewable natural gas units are taken to be per
-  HHV MMBtu too, as U.S. fuel prices are quoted. Their sources do not state a basis, and neither does GenX's fuel table,
-  the source of the hydrogen prices in runs built from GenX's portfolios. GenX's gas and renewable natural gas prices
-  are those of the 2025 New York State Energy Plan's pathways analysis, and NYSERDA's New York State Hydrogen Assessment
-  (April 2025, appendix A.3.1) converts the hydrogen burned for power to mass at hydrogen's HHV, 134.4 kBtu/kg, which
-  suggests, but does not state, an HHV basis for the plan's prices. `"lhv"` reads the heat rates as lower heating value
-  (LHV) rates, for a sensitivity run on inputs whose basis is not stated. Each fuel-burning unit's heat rates are then
-  multiplied by its fuel's ratio of higher to lower heating value before the model is built. Its fuel use, fuel cost and
-  CO2 per MWh rise by that ratio, in the dispatch and in every output.
+  `hydrogen_fuel_price`, `rng_fuel_price` and the `COST_1` of the neighbors' hydrogen and renewable natural gas units
+  are taken to be per HHV MMBtu too, as U.S. fuel prices are quoted. Their sources do not state a basis, and neither
+  does GenX's fuel table, the source of the hydrogen prices in runs built from GenX's portfolios. GenX's gas and
+  renewable natural gas prices are those of the 2025 New York State Energy Plan's pathways analysis, and NYSERDA's New
+  York State Hydrogen Assessment (April 2025, appendix A.3.1) converts the hydrogen burned for power to mass at
+  hydrogen's HHV, 134.4 kBtu/kg, which suggests, but does not state, an HHV basis for the plan's prices. `"lhv"` reads
+  the heat rates as lower heating value (LHV) rates, for a sensitivity run on inputs whose basis is not stated. Each
+  fuel-burning unit's heat rates are then multiplied by its fuel's ratio of higher to lower heating value before the
+  model is built. Its fuel use, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in every output.
   - The ratios are 1.108 for natural gas and renewable natural gas, 1.070 for distillate fuel oil (Fuel Oil 2), kerosene
     and residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for hydrogen. They come from GREET's heating values (Argonne
     National Laboratory), as the Hydrogen Analysis Resource Center publishes them
@@ -240,6 +240,14 @@ Each optional key has the default given with it. `src/network_options.jl` descri
     have no ratio, so nuclear and biomass units are unchanged.
   - With `"lhv"`, the run stops if one of New York's thermal units, or a neighbor unit with a `fuel_price_column`, burns
     a fuel with no ratio (`src/model/heat_rate_basis.jl`).
+- `ny_gas_fuel`: `"gas"` (default) or `"rng"`, the fuel of New York's gas units (`FuelType` Natural Gas or NG in
+  `thermal_config.csv`). With `"rng"` they burn renewable natural gas at `rng_fuel_price` in every hour, in place of
+  their zone's gas price in `fuel_price_file`, with the same heat rates. `zonal.nc`, `unit_summary.csv` and
+  `co2_by_unit.csv` label their fuel `rng` and count their CO2 as biogenic, at EPA's 52.07 kg/MMBtu for biogas: in
+  `co2_biogenic_t`, not in `co2_t`. New York's hydrogen units keep the fuel that `hydrogen_fuel` sets, and the
+  neighbors' units keep theirs.
+- `rng_fuel_price`: the price of renewable natural gas, in $/MMBtu, the same in every hour, for New York's gas units.
+  `ny_gas_fuel: "rng"` needs it; a run with `ny_gas_fuel: "gas"` ignores it, with a warning.
 
 ### Storage and hydro
 
@@ -314,9 +322,9 @@ Each optional key has the default given with it. `src/network_options.jl` descri
 - `results_detail`: `"zonal"` (default) or `"full"`. Every run writes `zonal.nc` (hourly results by zone),
   `unit_summary.csv` and ACORN's CSV files. `"full"` also writes PowerSimulations' own tables to `results.nc`, which
   `scripts/nodal_prices.py` needs; for a year of a 2040 portfolio, `results.nc` takes about 37 MB.
-- `hydrogen_fuel`: `"hydrogen"` (default) or `"rng"`, the fuel of the hydrogen units in the CO2 outputs: New York's
-  and, with `neighbors: "nodes"`, the neighbors' units with `FuelType` Hydrogen. With `"rng"` they burn renewable
-  natural gas: `zonal.nc` labels their fuel `rng`, as `co2_by_unit.csv` does for New York's units, and their CO2, at
-  EPA's 52.07 kg/MMBtu for biogas, is biogenic, in `co2_biogenic_t` and not in `co2_t`. The dispatch is the same either
+- `hydrogen_fuel`: `"hydrogen"` (default) or `"rng"`, the fuel of the hydrogen units in the CO2 outputs: New York's and,
+  with `neighbors: "nodes"`, the neighbors' units with `FuelType` Hydrogen. With `"rng"` they burn renewable natural
+  gas: `zonal.nc` labels their fuel `rng`, as `co2_by_unit.csv` does for New York's units, and counts their CO2 as
+  biogenic, at EPA's 52.07 kg/MMBtu for biogas: in `co2_biogenic_t`, not in `co2_t`. The dispatch is the same either
   way, except with `heat_rate_basis: "lhv"`, which converts the units' heat rates at the ratio of the fuel they burn:
   1.183 for hydrogen and 1.108 for renewable natural gas.
