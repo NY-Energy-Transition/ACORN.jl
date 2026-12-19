@@ -214,10 +214,13 @@ Each optional key has the default given with it. `src/network_options.jl` descri
   (HHV), as the EPA GHG Emission Factors Hub gives them (`src/post_process.jl`). Its fuel prices, the hydrogen units'
   `hydrogen_fuel_price` and the `COST_1` of the neighbors' hydrogen and renewable natural gas units are taken to be per
   HHV MMBtu too, as U.S. fuel prices are quoted. Their sources do not state a basis, and neither does GenX's fuel table,
-  the source of the hydrogen prices in runs built from GenX's portfolios. `"lhv"` reads the heat rates as lower heating
-  value (LHV) rates, for a sensitivity run on inputs whose basis is not stated. Each fuel-burning unit's heat rates are
-  then multiplied by its fuel's ratio of higher to lower heating value before the model is built. Its fuel use, fuel
-  cost and CO2 per MWh rise by that ratio, in the dispatch and in every output.
+  the source of the hydrogen prices in runs built from GenX's portfolios. GenX's gas and renewable natural gas prices
+  are those of the 2025 New York State Energy Plan's pathways analysis, and NYSERDA's New York State Hydrogen Assessment
+  (April 2025, appendix A.3.1) converts the hydrogen burned for power to mass at hydrogen's HHV, 134.4 kBtu/kg, which
+  suggests, but does not state, an HHV basis for the plan's prices. `"lhv"` reads the heat rates as lower heating value
+  (LHV) rates, for a sensitivity run on inputs whose basis is not stated. Each fuel-burning unit's heat rates are then
+  multiplied by its fuel's ratio of higher to lower heating value before the model is built. Its fuel use, fuel cost and
+  CO2 per MWh rise by that ratio, in the dispatch and in every output.
   - The ratios are 1.108 for natural gas and renewable natural gas, 1.070 for distillate fuel oil (Fuel Oil 2), kerosene
     and residual oil (Fuel Oil 6), 1.054 for coal and 1.183 for hydrogen. They come from GREET's heating values (Argonne
     National Laboratory), as the Hydrogen Analysis Resource Center publishes them

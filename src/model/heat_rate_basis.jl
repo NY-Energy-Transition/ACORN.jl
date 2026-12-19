@@ -2,10 +2,12 @@
 # CO2 factors (CO2_KG_PER_MMBTU, src/post_process.jl, from the EPA GHG Emission Factors Hub) are per MMBtu at the higher
 # heating value (HHV). Its fuel prices, the hydrogen units' hydrogen_fuel_price (hydrogen_config.csv) and the COST_1 of
 # the neighbors' constant-cost hydrogen and renewable natural gas units are taken to be per HHV MMBtu too, as U.S. fuel
-# prices are quoted; their sources do not state a basis. With "lhv", the heat rates are read as lower heating value
-# (LHV) rates. Each fuel-burning unit's rates are then multiplied by its fuel's ratio of higher to lower heating value
-# before the model is built. Its fuel use, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in every
-# output.
+# prices are quoted; their sources do not state a basis. GenX's gas and renewable natural gas prices are those of the
+# 2025 New York State Energy Plan's pathways analysis, and NYSERDA's New York State Hydrogen Assessment (April 2025,
+# appendix A.3.1) converts the hydrogen burned for power to mass at hydrogen's HHV, which suggests, but does not state,
+# an HHV basis for the plan's prices. With "lhv", the heat rates are read as lower heating value (LHV) rates. Each
+# fuel-burning unit's rates are then multiplied by its fuel's ratio of higher to lower heating value before the model is
+# built. Its fuel use, fuel cost and CO2 per MWh rise by that ratio, in the dispatch and in every output.
 
 # Higher and lower heating values from GREET (Argonne National Laboratory), as the Hydrogen Analysis Resource Center
 # publishes them in "Lower and Higher Heating Values of Fuels", the values of the page's calculator, accessed
