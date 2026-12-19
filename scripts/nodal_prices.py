@@ -16,8 +16,9 @@ Zonal prices are load-weighted means of the bus prices. zonal.nc's lmp_usd_per_m
 src/zonal_results.jl, in every run with "price_duals": true, except in an hour when a zone has no load: there zonal.nc
 gives the unweighted mean and this script NaN. --check compares the price at each fuel-burning unit's bus
 with its marginal cost (heat rate x fuel price) in hours when it runs strictly between 1 MW and Pmax - 1 MW and
-carries no reserve. With "thermal_formulation": "dispatch_no_min" the two should agree except in hours when a ramp
-limit binds.
+carries no reserve. It reads the heat rates of thermal_config.csv as they are, so it stops for a run made with
+"heat_rate_basis": "lhv", which converts them. With "thermal_formulation": "dispatch_no_min" the two should agree
+except in hours when a ramp limit binds.
 
 Writes nodal_prices.csv (DateTime, bus, zone, lmp) and zonal_prices.csv (DateTime, one column per zone) in the results
 directory, and prints the mean zonal prices.
@@ -26,6 +27,7 @@ Example:
   python scripts/nodal_prices.py runs/<run>/output/historical/1983 --grid runs/<run>/config/grid --check runs/<run>/config/gen
 """
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -121,6 +123,13 @@ def main(argv=None):
           round((lam / a.base).min(), 2), "to", round((lam / a.base).max(), 2))
 
     if a.check:
+        timing = res / "timing.json"
+        options = json.loads(timing.read_text()).get("options", {}) if timing.exists() else {}
+        basis = options.get("heat_rate_basis", "hhv")
+        if basis != "hhv":
+            raise SystemExit('--check prices units at thermal_config.csv\'s heat rates, but this run was made with '
+                             f'"heat_rate_basis": "{basis}", which multiplies them by each fuel\'s ratio of higher to '
+                             'lower heating value; --check supports "hhv" runs only')
         th = pd.read_csv(a.check / "thermal_config.csv")
         gen = read_table(res, "ActivePowerVariable__ThermalStandard")
         fuel = read_table(res, "FuelCostParameter__ThermalStandard")

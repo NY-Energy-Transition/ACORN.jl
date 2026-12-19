@@ -33,6 +33,7 @@ include("inputs.jl")
 include("regional_co2.jl")
 include("regional_co2_results.jl")
 include(joinpath("queries", "hydrogen_balance.jl"))
+include(joinpath("model", "heat_rate_basis.jl"))   # after hydrogen_balance.jl, whose heating values it takes
 
 # Thrown in place of the script's top-level exit(code), so that the script's exit ends run_script, not the Julia process
 struct ScriptExit <: Exception

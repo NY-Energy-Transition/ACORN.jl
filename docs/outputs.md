@@ -186,10 +186,11 @@ Each array holds one value per hour. The arrays, with their dimensions and units
   `hydrogen_fuel: "rng"`, of the hydrogen units, New York's and the neighbors'. Its factor is 52.07 kg/MMBtu, the row
   "Biogas (captured methane)" of 40 CFR 98 subpart C, table C-1: upgraded RNG is near-pure methane, which we assume
   this row fits better than pipeline natural gas's 53.06.
-- `fuel_mmbtu` (time, zone, fuel; MMBtu): fuel burned, the heat rate times output plus the no-load fuel in hours with
-  output above 0.000001 MW. Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`,
-  `co2_biogenic_t`, `co2_by_unit.csv`, `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective
-  does: the heat rate at full output times output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
+- `fuel_mmbtu` (time, zone, fuel; MMBtu at the higher heating value, if `heat_rate_basis` gives the basis of the input
+  heat rates): fuel burned, the heat rate times output plus the no-load fuel in hours with output above 0.000001 MW.
+  Under `thermal_formulation: "full_load_dispatch"`, this variable, `co2_t`, `co2_biogenic_t`, `co2_by_unit.csv`,
+  `co2_hourly_by_zone.csv` and `unit_summary.csv` count fuel as the objective does: the heat rate at full output times
+  output, with no no-load fuel (`src/model/full_load_dispatch.jl`).
 - `production_cost_usd` (time, zone, type; $): PowerSimulations' production cost of the zone's units of each type
   (`ProductionCostExpression`): the fuel cost of fuel-burning units and the variable cost of the others.
 - `storage_cost_usd` (time, zone, storage_type; $): storage's discharge times `storage_discharge_cost`. This is
@@ -425,9 +426,10 @@ biomass fuels, 3.2e-3 kg CH4 and 6.3e-4 kg N2O per MMBtu: upgraded RNG is near-p
 biomass-gas rows fit better than those of pipeline natural gas. Hydrogen's CH4 and N2O are 0 for want of a factor; we
 assume none.
 
-An `--upstream` file has the columns `fuel`, `co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`, one row per fuel. Each fuel
-must be one that ACORN names (`Natural Gas`, `Fuel Oil 2`, `Fuel Oil 6`, `Kerosene`, `Coal`, `hydrogen`, `rng`), and
-each factor a number of at least 0; a fuel that the run does not burn gets a warning.
+An `--upstream` file has the columns `fuel`, `co2_kg_per_mmbtu` and `ch4_kg_per_mmbtu`, one row per fuel, with the
+factors per MMBtu at the higher heating value, as `fuel_mmbtu` is. Each fuel must be one that ACORN names (`Natural
+Gas`, `Fuel Oil 2`, `Fuel Oil 6`, `Kerosene`, `Coal`, `hydrogen`, `rng`), and each factor a number of at least 0; a fuel
+that the run does not burn gets a warning.
 
 The neighbors' fuel goes through the same factors, so each partner's imports carry its own CH4, N2O and upstream
 emissions. The components stay separate because every accounting convention is a weighted sum of them, so one pass of
@@ -533,11 +535,13 @@ options:
 | `--types` | `wind_onshore,wind_offshore,solar_upv` | the types whose curtailment counts: any of New York's curtailable types (`curtailed_mw` in `zonal.nc`, above) |
 | `--electrolyzers` | none | a CSV with columns `zone` and `mw`, each New York zone's electrolyzer capacity; a zone it leaves out has none, and without the file every curtailed MWh counts |
 
-`fuel_mmbtu` in `zonal.nc` comes from the units' heat rates (above), and neither ACORN's input tables nor GenX's
-documentation says whether those heat rates are on a higher or lower heating value basis. The default counts hydrogen
-at its higher heating value; with `--lhv`, the same kilograms count as 15% fewer MMBtu. With the defaults, each MWh
-that electrolysis uses makes 18.2 kg of hydrogen, or 2.45 MMBtu at the higher heating value. To convert the MMBtu
-columns to kg, divide them by 0.1345 MMBtu/kg at the higher heating value or 0.1137 MMBtu/kg at the lower.
+`fuel_mmbtu` in `zonal.nc` comes from the units' heat rates (above). It is at the higher heating value if
+`heat_rate_basis` gives the basis of those heat rates (`docs/options.md`): `"hhv"` takes them as higher heating value
+rates, and `"lhv"` converts them from the lower heating value. The default counts hydrogen at its higher heating value
+to match. With `--lhv`, the same kilograms count as 15% fewer MMBtu, which suits a run made with `"hhv"` whose heat
+rates are in fact lower heating value rates. With the defaults, each MWh that electrolysis uses makes 18.2 kg of
+hydrogen, or 2.45 MMBtu at the higher heating value. To convert the MMBtu columns to kg, divide them by 0.1345 MMBtu/kg
+at the higher heating value or 0.1137 MMBtu/kg at the lower.
 
 The file has one row per pool (the zones in `zonal.nc`'s order, then "NY") and period (each month, by the timestamps
 in `zonal.nc`, then the year). Months the run did not simulate have rows of 0.

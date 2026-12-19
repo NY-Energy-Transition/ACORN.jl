@@ -51,7 +51,9 @@ solar cost 0 $/MWh, as in NYgrid.
 The fuel prices in `time_series/fuelPriceWeekly_2023.csv` are weekly, in $/MMBtu, for natural gas (zones A to E, F
 to I, J and K), fuel oils 2 and 6 (upstate and downstate) and coal, with 2019 dates. They are nygrid2sienna's
 `Data/fuelPriceWeekly_2019.csv` with each natural gas column and the coal column set to one price for all 53 weeks
-(3.5695 to 4.3897 $/MMBtu for natural gas, by zone group, and 2.2 for coal), whose source is not documented.
+(3.5695 to 4.3897 $/MMBtu for natural gas, by zone group, and 2.2 for coal), whose source is not documented. ACORN
+takes these prices, and the hydrogen units' fuel price, to be per MMBtu at the higher heating value, as U.S. fuel prices
+are quoted (`heat_rate_basis` in `docs/options.md`).
 `src/parsing_utils.jl` assigns the columns to zones and fuels as nygrid2sienna does. The hydrogen units' fuel price
 and heat rate are columns of `config/gen/hydrogen_config.csv`. Each nuclear unit's marginal cost, in $/MWh, is the
 `COST_1` column of `config/gen/nuclear_config.csv`, and a run stops if the column is missing or a unit has no value.

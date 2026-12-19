@@ -162,7 +162,7 @@ end
 
 """
     build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                     storage_cost, ev=false, renewables="units")
+                     storage_cost, ev=false, renewables="units", heat_rate_basis="hhv", hydrogen_fuel="hydrogen")
 
 Add the neighbors' load, thermal, wind, solar, hydro and storage units to `sys` from the tables in `dir`
 (`config/neighbors`) and the series of `year_series` (a SeriesYears, src/year_overlap.jl). Each bus of `loads.csv`
@@ -173,19 +173,22 @@ the region's own factor if the file has a region column (`neighbor_factors`), pl
 `neighbor_ev_<year>.csv` (MW) is added to that load, without the monthly factor. A bus whose load would be negative in
 an hour stops the run.
 A thermal unit's fuel is priced at the column `fuel_price_column` of the hourly fuel price
-table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. Wind and solar units take
+table `fuelcost`; a unit whose `fuel_price_column` is empty costs COST_1 \$/MWh. With `heat_rate_basis` "lhv", the
+heat rates (and the COST_1 of hydrogen-fired units) are first converted to the higher heating value
+(`neighbor_heat_rates_to_hhv!`, src/model/heat_rate_basis.jl). Wind and solar units take
 `renewable_cost` and storage units `storage_cost`, New York's operating costs; otherwise thermal, wind, solar and
 storage units are built as New York's are. Every hydro unit is a
 dispatchable run-of-river unit, as New York's large hydro, whatever its `is_small`. With `renewables = "bus"`, each
 bus's wind units are built as one wind unit, its solar units as one solar unit and its hydro units as one hydro unit
 (`merge_by_bus`); with `"units"`, the default, each row is a unit.
 
-Returns `(bus_load, bus_zone, units, regions, renewable)`: each neighbor bus's hourly load (MW) and region, a table of
-the units (unit, region, technology, bus, pmax_mw), the regions in `loads.csv` and the wind and solar units built
-(the rows of `renewable_config.csv`, or the merged units, with their Name and `technology`).
+Returns `(bus_load, bus_zone, units, regions, renewable, thermal)`: each neighbor bus's hourly load (MW) and region, a
+table of the units (unit, region, technology, bus, pmax_mw), the regions in `loads.csv`, the wind and solar units built
+(the rows of `renewable_config.csv`, or the merged units, with their Name and `technology`) and `thermal_config.csv`
+with its heat rates (and `COST_1`) as the model uses them.
 """
 function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping, pm_mapping, renewable_cost,
-                          storage_cost, ev=false, renewables="units")
+                          storage_cost, ev=false, renewables="units", heat_rate_basis="hhv", hydrogen_fuel="hydrogen")
     renewables in ("units", "bus") ||
         error("neighbor_renewables must be \"units\" or \"bus\", not $(repr(renewables))")
     by_bus = renewables == "bus"
@@ -248,6 +251,7 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         ["Name", "bus_id", "UnitType", "FuelType", "Pmax", "Pmin", "maxRamp10", "HeatRateLM_1", "HeatRateLM_0",
          "COST_1", "region", "fuel_price_column"])
     _check_regions(th, "thermal_config.csv", bus_zone_cfg)
+    ACORN.neighbor_heat_rates_to_hhv!(th, heat_rate_basis; hydrogen_fuel)
     n_constant = 0
     for gen in eachrow(th)
         name, fueltype = string(gen.Name), string(gen.FuelType)
@@ -345,7 +349,7 @@ function build_neighbors!(sys, dir, year_series, fuelcost, df_bus; fuel_mapping,
         println("  Neighbor $(region): mean load $(round(mean_load; digits=0)) MW; capacity (MW) " *
                 join(["$(r.technology) $(round(r.mw; digits=0))" for r in eachrow(caps)], ", "))
     end
-    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions, renewable=built)
+    return (bus_load=bus_load, bus_zone=bus_zone, units=units, regions=regions, renewable=built, thermal=th)
 end
 
 """

@@ -5,6 +5,7 @@
 using Test
 using CSV, DataFrames, Dates, JSON, NCDatasets, Statistics, TimeSeries
 using InfrastructureSystems, PowerSystems, PowerSimulations
+import ACORN
 include(joinpath(@__DIR__, "..", "src", "post_process.jl"))
 include(joinpath(@__DIR__, "..", "src", "zonal_results.jl"))
 
@@ -56,4 +57,9 @@ fuel_of(cat) = Dict(zip(cat.unit, cat.fuel))
     @test type["H2_1"] == "hydrogen" && type["IESO_h2_1"] == "hydrogen" && type["IESO_added_rng_ct_1"] == "gas_ct"
     @test only(rng.heat_rate[rng.unit .== "IESO_added_rng_ct_1"]) == 9.7
     @test only(rng.heat_rate[rng.unit .== "IESO_h2_1"]) == 9.5
+end
+
+@testset "every fuel with a CO2 factor has a heating-value ratio" begin
+    # so that heat_rate_basis "lhv" converts every fuel the outputs count (src/model/heat_rate_basis.jl)
+    @test issubset(keys(CO2_KG_PER_MMBTU), keys(ACORN.HHV_PER_LHV))
 end

@@ -40,9 +40,11 @@ Each MWh of electrolysis makes `1000 / kwh_per_kg` kg of hydrogen, and each kg h
 is `fuel_mmbtu` of the fuel "hydrogen": none in a run whose hydrogen units burn renewable natural gas
 (`hydrogen_fuel: "rng"`).
 
-`fuel_mmbtu` comes from the units' heat rates, and neither ACORN's input tables nor GenX's documentation says whether
-those heat rates are on a higher or lower heating value basis. The default counts hydrogen at its higher heating value;
-pass `mmbtu_per_kg=HYDROGEN_LHV_MMBTU_PER_KG` if the heat rates are on a lower heating value basis.
+`fuel_mmbtu` is at the higher heating value if `heat_rate_basis` gives the basis of the units' heat rates: "hhv" takes
+them as higher heating value rates, and "lhv" converts them from the lower heating value (src/model/heat_rate_basis.jl).
+The default counts hydrogen at its higher heating value to match. `mmbtu_per_kg=HYDROGEN_LHV_MMBTU_PER_KG` counts it at
+its lower heating value instead, which suits a run made with "hhv" whose heat rates are in fact lower heating value
+rates.
 
 Returns a DataFrame with one row per pool (the zones in `zonal.nc`'s order, then "NY") and period (each month, by
 `zonal.nc`'s 2019 timestamps, then "year"), with:
