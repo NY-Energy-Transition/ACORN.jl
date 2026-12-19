@@ -11,3 +11,8 @@ runs/*/output/
 
 # A run's own series folder (TIMESERIES_DIR), written by the scripts that build the run
 runs/*/time_series/
+
+# The documentation site: docs/make.jl copies the pages into docs/src and builds the site in docs/build
+docs/src/
+docs/build/
+docs/Manifest.toml
